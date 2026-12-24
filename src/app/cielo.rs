@@ -114,7 +114,7 @@ impl App {
         if let Some(e) = m["error"].as_str() {
             self.cielo.chiesta = false;
             self.cielo.in_arrivo = None;
-            return self.say(format!("libreria a metà, riprovo la prossima volta: {e}"));
+            return self.say(format!("library half read, trying again next time: {e}"));
         }
         acc.extend(rows(&m["data"]["data"]));
         if m["data"]["next"].is_string() && off + PAGINA < 10_000 {
@@ -125,7 +125,7 @@ impl App {
         self.cielo_store.set_tutte("brani", &acc);
         self.cielo_store.flush();
         self.prepara_cielo();
-        self.say(format!("galassia: {} canzoni, {} artisti", self.cielo.g.stelle.len(), self.cielo.g.artisti.len()));
+        self.say(format!("galaxy: {} songs, {} artists", self.cielo.g.stelle.len(), self.cielo.g.artisti.len()));
     }
 
     /// Suona la stella e mette in coda quelle vicine: la rotta.
@@ -283,12 +283,12 @@ impl App {
         let n = z.g.stelle.len();
         let (nota, y) = (font("mono", 13.), 62.);
         let t = match z.in_arrivo {
-            Some(k) => format!("leggo la libreria, {k} canzoni"),
-            None if n == 0 => "ancora nessuna canzone: cercane una o accedi".into(),
-            None => format!("{n} canzoni, {} artisti", z.g.artisti.len()),
+            Some(k) => format!("reading your library, {k} songs"),
+            None if n == 0 => "no songs yet: search for one or sign in".into(),
+            None => format!("{n} songs, {} artists", z.g.artisti.len()),
         };
         p.text(pos2(28., y), Align2::LEFT_CENTER, t, nota.clone(), acc().gamma_multiply(a));
-        if !self.auth && n > 0 { p.text(pos2(28., y + 20.), Align2::LEFT_CENTER, "con l’account qui c’è la tua libreria", nota, dim().gamma_multiply(0.8 * a)); }
+        if !self.auth && n > 0 { p.text(pos2(28., y + 20.), Align2::LEFT_CENTER, "sign in and your library shows up here", nota, dim().gamma_multiply(0.8 * a)); }
     }
 }
 

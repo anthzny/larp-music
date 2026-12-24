@@ -1,7 +1,7 @@
 # larp-music
 [README in English](README.md)
 
-Apple Music per Linux: finestra nativa in Rust disegnata dalla scheda video, Chrome invisibile dietro solo per l'audio protetto (Widevine). Servono Google Chrome e, per le canzoni intere, un abbonamento Apple Music.
+Apple Music per Linux: finestra nativa in Rust disegnata dalla scheda video, Chrome invisibile dietro solo per l'audio protetto (Widevine). Servono Google Chrome e, per le canzoni intere, un abbonamento Apple Music. L'interfaccia e i comandi sono in inglese.
 
 `./installa.sh` compila e installa. `larp-music play|next|prev` comanda l'app aperta.
 
@@ -17,27 +17,28 @@ Prove, una per volta (sono pesanti): `cargo test --release`, `node prova/motore.
 
 Funzioni (tutte anche nella barra in alto o nel terminale):
 - **Galassia** (`u`): la tua musica come stelle 3D, raggruppate per artista. Trascina per girare, rotella per lo zoom, passa sopra per leggere, clic per suonare. La coda prosegue con le stelle vicine e la rotta si vede come una costellazione. Senza account mostra la classifica.
-- **Nastro** (`<` `>`, `0` normale, `:nastro 0,8`): velocità da 0,5 a 1,5, l'intonazione la segue. La pausa frena come un giradischi e il play riparte prendendo giri. Nella scena vinile a tutta finestra il disco si ferma e si trascina con la mano.
+- **Nastro** (`<` `>`, `0` normale, `:tape 0.8`): velocità da 0,5 a 1,5, l'intonazione la segue. La pausa frena come un giradischi e il play riparte prendendo giri. Nella scena vinile a tutta finestra il disco si ferma e si trascina con la mano.
 - **Loop** (`o` inizio, `o` fine, `o` via; oppure tasto destro trascinato sulla barra; `:loop 0:30 0:42`).
-- **Autodistruzione** (`z`, `:autodistruzione 25`, `:autodistruzione brano`): conto alla rovescia, frenata e spegnimento da tubo catodico. `z` la annulla.
+- **Autodistruzione** (`z`, `:self-destruct 25`, `:self-destruct song`): conto alla rovescia, frenata e spegnimento da tubo catodico. `z` la annulla.
 - **Scatola nera** (`x`): statistiche d'ascolto vere, solo su questo computer. Si spegne e si cancella da lì.
 - **Vetrina** (`w`): circa 40 secondi in cui l'app si esibisce da sola. Qualsiasi tasto la ferma e tutto torna com'era.
 - **Cartolina** (`e`): salva scena e titolo in `~/Pictures/larp-music`.
-- **Impostazioni** (`,`): temi (brace, viola, matrix, ghiaccio, sangue, copertina), scena, pioggia, scintille, testi, 30 o 60 fotogrammi, nastro e freno, riposo, scatola nera, registro, animazioni ridotte. Anteprima dal vivo e «rimetti com'era».
+- **Condividi** (`y`, `:share` o la scritta `share` accanto all'artista): copia il link Apple Music della canzone. Col tasto destro su una riga dell'elenco si copia quella.
+- **Impostazioni** (`,`): temi (ember, violet, matrix, ice, blood, cover), scena, pioggia, scintille, testi, 30 o 60 fotogrammi, nastro e freno, riposo, scatola nera, registro, animazioni ridotte. Anteprima dal vivo e «undo changes».
 
 Chicche:
-- `v` cambia scena: ascii, tunnel, vinile e quattro nuvole 3D di 40.000 glifi: ologramma, globo, elica, città. Resta quella scelta anche al riavvio.
-- `:` terminale con completamento (`Tab`): `galassia`, `impostazioni`, `scatola nera`, `vetrina`, `cartolina`, `tema`, `nastro`, `loop`, `autodistruzione`, `cerca`, `modo`, `volume`, `muto`, `testi`, `intercetta`, `salto`, `overdrive`, `riposo`, `dossier`, `quiete`, `stella`, `tasti`, `aiuto`.
+- `v` cambia scena: ascii, tunnel, vinyl e quattro nuvole 3D di 40.000 glifi: hologram, globe, helix, city. Resta quella scelta anche al riavvio.
+- `:` terminale con completamento (`Tab`): `galaxy`, `settings`, `black box`, `showcase`, `postcard`, `share`, `theme`, `tape`, `loop`, `self-destruct`, `search`, `mode`, `volume`, `mute`, `lyrics`, `intercept`, `jump`, `overdrive`, `idle`, `dossier`, `calm`, `star`, `keys`, `help`.
 - `d` telemetria vera, una lettura al secondo e solo a pannello aperto: CPU e RAM di app e Chrome da `/proc`, audio scaricato, bitrate, licenza Widevine, scheda video.
 - `t` testi a tempo, a tutta finestra (servono l'account e un brano che li abbia).
 - `i` intercetta: scheda del brano dal catalogo Apple (autori, etichetta, ISRC, UPC, formati).
 - `?` pagina dei tasti. Codice Konami o `:overdrive`: caleidoscopio per 8 secondi.
 - Dopo 60 secondi senza toccare nulla (si cambia nelle impostazioni), mentre suona, parte il riposo: resta solo il titolo e le scene si alternano ogni 40 secondi.
-- `:quiete` riduce le animazioni (all'avvio segue GNOME). In pausa non si disegna nulla di continuo.
+- `:calm` riduce le animazioni (all'avvio segue GNOME). In pausa non si disegna nulla di continuo.
 
 Le scene non reagiscono al suono: l'audio è protetto e non si può analizzare.
 
-Il test `node prova/prova.mjs <cartella>` controlla le chicche e salva `modo-ascii.png`, `modo-tunnel.png`, `modo-vinile.png`, `modo-ologramma.png`, dossier, overdrive e riposo. Il socket di prova (`LARP_PROVA=1`) accetta anche `comando:...`, `completa:...`, `inattivo:61`, `accensione`; il JSON espone modo, console, quiete, riposo, overdrive, accensione, frammenti e misure del dossier. `inattivo` modifica solo l’orologio dell’inattività per evitare un minuto aggiuntivo nel test.
+Il test `node prova/prova.mjs <cartella>` controlla le chicche e salva `modo-ascii.png`, `modo-tunnel.png`, `modo-vinyl.png`, `modo-hologram.png`, dossier, overdrive e riposo. Il socket di prova (`LARP_PROVA=1`) accetta anche `comando:...`, `completa:...`, `inattivo:61`, `accensione`; il JSON espone modo, console, quiete, riposo, overdrive, accensione, frammenti e misure del dossier. `inattivo` modifica solo l’orologio dell’inattività per evitare un minuto aggiuntivo nel test.
 
 `python3 prova/shader.py` compila e collega lo shader in OpenGL 3.3 core e OpenGL ES 3.0 con EGL surfaceless/Mesa, senza aprire finestre o socket.
 

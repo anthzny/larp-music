@@ -311,7 +311,7 @@ impl Scatola {
             .map(|i| {
                 let g = locale(mezzogiorno - i * 86400).0;
                 let d = s.giorni.get(&g).copied().unwrap_or(0) + if g == giorno_vivo.0 { giorno_vivo.1 } else { 0 };
-                (format!("{:02}/{:02}", g % 100, g / 100 % 100), sec(d))
+                (giorno(g), sec(d))
             })
             .collect();
 
@@ -326,10 +326,16 @@ impl Scatola {
             top_artisti: top_artisti.into_iter().map(|(n, d)| (n.to_owned(), sec(d))).collect(),
             dal: dal.map(|t| {
                 let g = locale(t).0;
-                format!("{:02}/{:02}/{}", g % 100, g / 100 % 100, g / 10000)
+                format!("{} {}", giorno(g), g / 10000)
             }),
         }
     }
+}
+
+/// «23 Dec» da un giorno scritto come 20261223.
+fn giorno(g: u32) -> String {
+    let mese = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(g / 100 % 100) as usize - 1];
+    format!("{} {mese}", g % 100)
 }
 
 #[cfg(test)]
@@ -471,9 +477,9 @@ mod prove {
         assert_eq!(c.giorni[10].1, 30.5);
         assert_eq!(c.ore.iter().sum::<f64>(), 61.);
         let g = locale(T - 40 * 86400).0;
-        assert_eq!(c.dal.unwrap(), format!("{:02}/{:02}/{}", g % 100, g / 100 % 100, g / 10000));
+        assert_eq!(c.dal.unwrap(), format!("{} {}", giorno(g), g / 10000));
         let g = locale(T).0;
-        assert_eq!(c.giorni[13], (format!("{:02}/{:02}", g % 100, g / 100 % 100), 0.));
+        assert_eq!(c.giorni[13], (giorno(g), 0.));
         // dopo la riga monca si va a capo
         let t0 = Instant::now();
         s.segui(&brano("Due", "B"), true, t0, T);

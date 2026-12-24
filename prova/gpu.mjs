@@ -1,4 +1,4 @@
-// Consumi sul desktop vero, muto. uso: node prova/gpu.mjs <cartella> [scena… galassia]   (senza scene le misura tutte)
+// Consumi sul desktop vero, muto. uso: node prova/gpu.mjs <cartella> [scena… galaxy]   (senza scene le misura tutte)
 import { spawn, execSync } from 'node:child_process';
 import { connect } from 'node:net'; import { mkdirSync } from 'node:fs';
 const out = process.argv[2], sock = out + '/s.sock', sleep = ms => new Promise(r => setTimeout(r, ms)); mkdirSync(out, { recursive: true });
@@ -15,6 +15,6 @@ async function m(n) { const a = cpu(p.pid), c = all().reduce((s, q) => s + cpu(q
   const s1 = await st(); console.log(n, `mouse ${((s1.mosse - s0.mosse) / 4).toFixed(0)}/s`, s1.cause.join(' ; ').slice(0, 160), `CPU app ${((cpu(p.pid) - a) / 4).toFixed(1)}% chrome ${((all().reduce((s, q) => s + cpu(q), 0) - c) / 4).toFixed(1)}% | GPU totale ${g.toFixed(0)}% | ${(((await st()).fotogrammi - f) / 4).toFixed(0)} fps | RAM app ${mem(p.pid).toFixed(0)} + chrome ${all().reduce((s, q) => s + mem(q), 0).toFixed(0)} MB`); }
 await until(s => s.righe > 20); await sleep(3000); await m('fermo:   ');
 await cmd('tasto:invio'); await until(s => s.suona && s.pos > 2); await m('ascolto: ');
-await cmd('tasto:f'); await sleep(800); for (const x of process.argv[3] ? process.argv.slice(3) : ['ascii', 'tunnel', 'vinile', 'ologramma', 'globo', 'elica', 'città', 'galassia']) { await cmd(x === 'galassia' ? 'comando:galassia' : 'comando:modo ' + x); await m('largo ' + x + ':'); }
+await cmd('tasto:f'); await sleep(800); for (const x of process.argv[3] ? process.argv.slice(3) : ['ascii', 'tunnel', 'vinyl', 'hologram', 'globe', 'helix', 'city', 'galaxy']) { await cmd(x === 'galaxy' ? 'comando:galaxy' : 'comando:mode ' + x); await m('largo ' + x + ':'); }
 const done = new Promise(r => p.on('exit', r)); await cmd('chiudi'); console.log('uscita', await done);
 process.exit(0);

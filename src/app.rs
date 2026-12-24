@@ -40,13 +40,13 @@ struct View {
     limit: usize,
 }
 const VIEWS: [View; 7] = [
-    View { key: "playlist", name: "playlist", path: "/v1/me/library/playlists", mine: true, limit: 100 },
-    View { key: "aggiunti", name: "aggiunti da poco", path: "/v1/me/library/recently-added", mine: true, limit: 25 },
-    View { key: "recenti", name: "ascoltati", path: "/v1/me/recent/played/tracks", mine: true, limit: 30 },
-    View { key: "album", name: "album", path: "/v1/me/library/albums", mine: true, limit: 100 },
-    View { key: "brani", name: "brani", path: "/v1/me/library/songs", mine: true, limit: 100 },
-    View { key: "classifica", name: "classifica", path: "", mine: false, limit: 100 },
-    View { key: "coda", name: "coda", path: "", mine: false, limit: 0 },
+    View { key: "playlist", name: "playlists", path: "/v1/me/library/playlists", mine: true, limit: 100 },
+    View { key: "aggiunti", name: "recently added", path: "/v1/me/library/recently-added", mine: true, limit: 25 },
+    View { key: "recenti", name: "history", path: "/v1/me/recent/played/tracks", mine: true, limit: 30 },
+    View { key: "album", name: "albums", path: "/v1/me/library/albums", mine: true, limit: 100 },
+    View { key: "brani", name: "songs", path: "/v1/me/library/songs", mine: true, limit: 100 },
+    View { key: "classifica", name: "charts", path: "", mine: false, limit: 100 },
+    View { key: "coda", name: "queue", path: "", mine: false, limit: 0 },
 ];
 
 /// Cosa fare con la risposta a una richiesta.
@@ -159,7 +159,7 @@ pub struct App {
     cancella_at: Option<Instant>,
     vetrina: Option<Instant>,
     cartolina: Option<(Option<Sender<String>>, u8)>, // chi aspetta la risposta e fotogrammi già in posa
-    lampo: Option<(Instant, String)>,
+    lampo: Option<(Instant, String, bool)>, // da quando, testo, se è una foto
     a_cielo: bool, // in questo fotogramma si vede la galassia
     nudo: bool, // solo scena e titolo: riposo, vetrina, cartolina
 }
@@ -236,7 +236,7 @@ fn line(ui: &Ui, pos: Pos2, a: Align2, text: &str, f: FontId, c: Color32, w: f32
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, data: PathBuf, remote: Remote, rx: Receiver<Msg>) -> Result<Self, String> {
         setup(&cc.egui_ctx);
-        let gl = cc.gl.as_ref().ok_or("la scheda video non dà un contesto OpenGL")?;
+        let gl = cc.gl.as_ref().ok_or("the graphics card gives no OpenGL context")?;
         let store = Store::open(data.join("memoria.json"));
         let now = Instant::now();
         // finché non lo sceglie nelle impostazioni, vale quello di GNOME
@@ -254,7 +254,7 @@ impl App {
             auth: store.get("auth") == true, sf: "it".into(), playing: false, shuffle: false, repeat: 0, pos: 0., dur: 0.,
             vol: store.get("vol").as_f64().unwrap_or(1.) as f32, muto: false, vol_vero: 1., vol_at: None, pos_at: now,
             versi: vec![], versi_si: store.get("testi") != false, info: vec![], info_id: String::new(), info_at: None, caricato: now, pixel: vec![], now: Row::default(), preview: false,
-            view: String::new(), path: "~".into(), rows: vec![], sel: 0, trail: vec![], note: "Mi collego ad Apple Music…".into(),
+            view: String::new(), path: "~".into(), rows: vec![], sel: 0, trail: vec![], note: "Connecting to Apple Music…".into(),
             top: 0., page: 400., jump: None, wants: HashMap::new(), rid: 0, token: 0, q: String::new(), search_at: None, attesa: vec![],
             focus_q: false, seeking: None, arts: channel(), art: String::new(), has_art: false, changed: now,
             clicked: now - Duration::from_secs(9), click: [0.5; 2], mouse: Vec2::ZERO, time: 0., last_frame: now,
@@ -279,7 +279,7 @@ impl App {
         a.regia.scheda = unsafe { gl.get_parameter_string(glow::RENDERER) }; // SAFETY: contesto corrente
         a.regia.riposo_dopo = a.prefs.riposo_s();
         a.regia.modo = a.store.get("scena").as_u64().unwrap_or(0) as usize % MODI.len();
-        a.say(format!("processo {}, scheda {}", std::process::id(), a.regia.scheda));
+        a.say(format!("process {}, gpu {}", std::process::id(), a.regia.scheda));
         Ok(a)
     }
 
@@ -305,7 +305,7 @@ impl App {
             "log" => self.say(m["text"].as_str().unwrap_or("").to_owned()),
             "cartolina" => {
                 let t = m["text"].as_str().unwrap_or("").to_owned();
-                self.lampo = Some((Instant::now(), t.clone()));
+                self.lampo = Some((Instant::now(), t.clone(), true));
                 self.say(t);
             }
             "giri" => {
@@ -327,15 +327,17 @@ impl App {
                 if let Some(s) = m["sf"].as_str() {
                     self.sf = s.into();
                 }
-                self.say(format!("lettore apple {} pronto, fino a {} kbps", m["version"].as_str().unwrap_or("?"), m["bitrate"]));
-                self.say(if self.auth { "account collegato" } else { "nessun account: solo anteprime" });
+                self.say(format!("apple player {} ready, up to {} kbps", m["version"].as_str().unwrap_or("?"), m["bitrate"]));
+                self.say(if self.auth { "account connected" } else { "no account: previews only" });
                 self.send(json!({"cmd": "vol", "v": if self.muto { 0. } else { self.vol }}));
                 self.manda_nastro();
                 if self.dove == Dove::Galassia { self.prepara_cielo(); }
                 let v = self.store.get("vista").as_str().unwrap_or("").to_owned();
                 let attesa = std::mem::take(&mut self.attesa);
                 if !attesa.iter().any(|a| matches!(a, Attesa::Cerca)) && self.trail.is_empty() {
+                    let dove = self.dove; // chi ha già aperto un pannello ci resta
                     self.go(&v);
+                    self.dove = dove;
                 }
                 for a in attesa {
                     match a {
@@ -390,9 +392,9 @@ impl App {
                     return;
                 }
                 if let Some(e) = m["error"].as_str() {
-                    self.say(format!("errore: {e}"));
+                    self.say(format!("error: {e}"));
                     if self.rows.is_empty() {
-                        self.note = format!("Non riesco a caricare: {e}");
+                        self.note = format!("Could not load: {e}");
                     }
                     return;
                 }
@@ -451,11 +453,11 @@ impl App {
                 }
                 self.view.clear();
                 self.trail.clear();
-                self.path = "~/cerca".into();
-                self.say(format!("{} risultati per «{term}» in {} ms", r.len(), t0.elapsed().as_millis()));
+                self.path = "~/search".into();
+                self.say(format!("{} results for “{term}” in {} ms", r.len(), t0.elapsed().as_millis()));
                 self.show(r, false);
                 if self.rows.is_empty() {
-                    self.note = format!("Nessun risultato per «{term}».");
+                    self.note = format!("No results for “{term}”.");
                 }
             }
         }
@@ -471,7 +473,7 @@ impl App {
         self.info.clear();
         self.versi.clear();
         let path = if id.starts_with("i.") { format!("/v1/me/library/songs/{id}/catalog") } else { format!("/v1/catalog/{}/songs/{id}", self.sf) };
-        self.ask(Want::Info(id), json!({"cmd": "api", "path": path, "params": {"include": "albums"}}));
+        self.ask(Want::Info(id), json!({"cmd": "api", "path": path, "params": {"include": "albums", "l": "en-GB"}}));
     }
 
     fn brano(&mut self, want: &Want, m: &Value) {
@@ -488,12 +490,12 @@ impl App {
                     _ => String::new(),
                 };
                 self.info = [
-                    ("album", t(&a["albumName"])), ("uscita", t(&a["releaseDate"])), ("autori", t(&a["composerName"])), ("genere", t(&a["genreNames"])),
-                    ("etichetta", t(&al["recordLabel"])), ("traccia", t(&a["trackNumber"])), ("isrc", t(&a["isrc"])), ("upc", t(&al["upc"])),
-                    ("audio", t(&a["audioTraits"])), ("lingua", t(&a["audioLocale"])), ("catalogo", t(&x["id"])), ("diritti", t(&al["copyright"])),
+                    ("album", t(&a["albumName"])), ("released", t(&a["releaseDate"])), ("writers", t(&a["composerName"])), ("genre", t(&a["genreNames"])),
+                    ("label", t(&al["recordLabel"])), ("track", t(&a["trackNumber"])), ("isrc", t(&a["isrc"])), ("upc", t(&al["upc"])),
+                    ("audio", t(&a["audioTraits"])), ("language", t(&a["audioLocale"])), ("catalog", t(&x["id"])), ("rights", t(&al["copyright"])),
                 ].into_iter().filter(|(_, v)| !v.is_empty()).collect();
                 if let Some(i) = a["isrc"].as_str() {
-                    self.say(format!("intercettato {i}, uscito il {}", a["releaseDate"].as_str().unwrap_or("?")));
+                    self.say(format!("intercepted {i}, released {}", a["releaseDate"].as_str().unwrap_or("?")));
                 }
                 if self.auth && a["hasTimeSyncedLyrics"] != false && let Some(cat) = x["id"].as_str() {
                     self.chiedi_testo(id.clone(), cat.into(), true);
@@ -502,12 +504,12 @@ impl App {
             Want::Testi { id, cat, parole } => {
                 self.versi = if err { vec![] } else { testi::leggi(a["ttml"].as_str().unwrap_or("")) };
                 if !self.versi.is_empty() {
-                    let modo = if self.versi.iter().any(|v| !v.parole.is_empty()) { "parola per parola" } else { "a versi" };
-                    self.say(format!("testo decifrato {modo}, {} versi", self.versi.len()));
+                    let modo = if self.versi.iter().any(|v| !v.parole.is_empty()) { "word by word" } else { "line by line" };
+                    self.say(format!("lyrics decrypted {modo}, {} lines", self.versi.len()));
                 } else if *parole {
                     self.chiedi_testo(id.clone(), cat.clone(), false); // senza sillabe: si prova quello a versi
                 } else {
-                    self.say(format!("testo a tempo non disponibile{}", m["error"].as_str().map(|e| format!(": {e}")).unwrap_or_default()));
+                    self.say(format!("no synced lyrics{}", m["error"].as_str().map(|e| format!(": {e}")).unwrap_or_default()));
                 }
             }
             _ => {}
@@ -526,7 +528,7 @@ impl App {
 
     fn done(&mut self, key: &str) {
         if self.rows.is_empty() {
-            self.note = "Qui non c’è niente.".into();
+            self.note = "Nothing here.".into();
         }
         let r = std::mem::take(&mut self.rows);
         self.store.set_rows(&format!("c:{key}"), &r);
@@ -550,7 +552,7 @@ impl App {
         let r = self.store.rows(&format!("c:{key}"));
         self.show(r, false);
         if self.rows.is_empty() {
-            self.note = "Carico…".into();
+            self.note = "Loading…".into();
         }
     }
     fn page(&mut self, key: String, path: String, limit: usize, off: usize, acc: Vec<Row>) {
@@ -618,7 +620,7 @@ impl App {
             return self.open(r);
         }
         if r.play.is_empty() {
-            return self.say(format!("«{}» non è disponibile", r.name));
+            return self.say(format!("“{}” is not available", r.name));
         }
         let (from, to) = (self.sel.saturating_sub(20), (self.sel + 100).min(self.rows.len()));
         let ok = |r: &&Row| r.song && !r.play.is_empty();
@@ -630,7 +632,7 @@ impl App {
         if !self.ready {
             self.attesa.retain(|a| matches!(a, Attesa::Cerca));
             self.attesa.push(Attesa::Suona(q, start, at));
-            return self.say("parte appena il lettore si collega");
+            return self.say("it starts as soon as the player connects");
         }
         self.store.set_rows("coda", &q);
         self.store.set("coda_rotta", false.into());
@@ -690,7 +692,7 @@ impl App {
     fn testi_si(&mut self) {
         self.versi_si = !self.versi_si;
         self.store.set("testi", self.versi_si.into());
-        self.say(if self.versi_si { "testi accesi, si vedono a tutta finestra" } else { "testi spenti" });
+        self.say(if self.versi_si { "lyrics on, shown in full window" } else { "lyrics off" });
     }
 
     fn set_now(&mut self, r: Row) {
@@ -725,6 +727,7 @@ impl App {
             "," => self.apri(Dove::Impostazioni),
             "w" => self.vetrina_si(),
             "e" => self.cartolina_si(None),
+            "y" => self.condividi(None),
             "o" => self.loop_tasto(),
             "z" => self.bomba_tasto(),
             "<" => self.velocita(self.prefs.vel - 0.05),
@@ -831,7 +834,7 @@ impl App {
         self.regia.modo = n;
         self.regia.cambio = Some(Instant::now());
         self.store.set("scena", n.into());
-        self.say(format!("scena {}", MODI[n]));
+        self.say(format!("scene {}", MODI[n]));
     }
 
     fn quiete(&mut self, si: bool) {
@@ -878,34 +881,35 @@ impl App {
         let response = match crate::regia::parse(text) {
             Some(Comando::Modo(n)) => { self.scena(n); String::new() }
             Some(Comando::Volume(v)) => { self.volume(v); format!("volume {:.0}", v * 100.) }
-            Some(Comando::Salto(t)) if self.dur > 0. => { self.seek(t); format!("salto richiesto: {}", tempo(self.pos)) }
-            Some(Comando::Salto(_)) => "nessun brano con durata disponibile".into(),
+            Some(Comando::Salto(t)) if self.dur > 0. => { self.seek(t); format!("jumping to {}", tempo(self.pos)) }
+            Some(Comando::Salto(_)) => "no song with a known length".into(),
             Some(Comando::Galassia) => { self.regia.console = false; self.dove = Dove::Elenco; self.apri(Dove::Galassia); String::new() }
             Some(Comando::Impostazioni) => { self.regia.console = false; self.dove = Dove::Elenco; self.apri(Dove::Impostazioni); String::new() }
             Some(Comando::Scatola) => { self.regia.console = false; self.dove = Dove::Elenco; self.apri(Dove::Scatola); String::new() }
             Some(Comando::Vetrina) => { self.vetrina_si(); String::new() }
             Some(Comando::Cartolina) => { self.regia.console = false; self.cartolina_si(None); String::new() }
-            Some(Comando::Nastro(v)) => { self.velocita(v); format!("nastro a {}", nastro::virgola(self.prefs.vel)) }
-            Some(Comando::Loop(_)) if self.dur <= 0. => "nessun brano con durata disponibile".into(),
+            Some(Comando::Condividi) => { self.regia.console = false; self.condividi(None); String::new() }
+            Some(Comando::Nastro(v)) => { self.velocita(v); format!("tape at {}", nastro::giri(self.prefs.vel)) }
+            Some(Comando::Loop(_)) if self.dur <= 0. => "no song with a known length".into(),
             Some(Comando::Loop(p)) => { self.ripeti(p); String::new() }
             Some(Comando::Bomba(i)) => { self.innesca(i); String::new() }
-            Some(Comando::Tema(n)) => { self.cambia_prefs(|p| p.tema = n); format!("tema {}", tema::NOMI[n]) }
-            Some(Comando::Quiete) => { self.quiete(!self.still); format!("animazioni ridotte: {}", self.still) }
-            Some(Comando::Overdrive) => { self.regia.turbo = Some(Instant::now()); if self.still { "overdrive fermo: animazioni ridotte".into() } else { "overdrive".into() } }
+            Some(Comando::Tema(n)) => { self.cambia_prefs(|p| p.tema = n); format!("theme {}", tema::NOMI[n]) }
+            Some(Comando::Quiete) => { self.quiete(!self.still); format!("reduced motion {}", if self.still { "on" } else { "off" }) }
+            Some(Comando::Overdrive) => { self.regia.turbo = Some(Instant::now()); if self.still { "overdrive is off: reduced motion".into() } else { "overdrive".into() } }
             Some(Comando::Riposo) => {
                 self.regia.riposo_ora = true;
                 self.dove = Dove::Elenco;
-                "riposo mentre suona, muovi il mouse per uscire".into()
+                "idle while playing, move the mouse to leave".into()
             }
-            Some(Comando::Dossier) => { self.dossier(); format!("dossier: {}", self.regia.dossier) }
-            Some(Comando::Stella) => { self.stella(); "grazie <3".into() }
-            Some(Comando::Aiuto) => "stella, cerca <testo>, modo ascii|tunnel|vinile|ologramma|globo|elica|città, volume 0-100, muto, testi, intercetta, salto m:ss, overdrive, riposo, dossier, quiete, tasti, galassia, scatola nera, vetrina, cartolina, impostazioni, tema <nome>, nastro 0,5-1,5, loop m:ss m:ss, loop via, autodistruzione <minuti>|brano|annulla".into(),
+            Some(Comando::Dossier) => { self.dossier(); format!("dossier {}", if self.regia.dossier { "open" } else { "closed" }) }
+            Some(Comando::Stella) => { self.stella(); "thank you <3".into() }
+            Some(Comando::Aiuto) => "star, share, search <text>, mode ascii|tunnel|vinyl|hologram|globe|helix|city, volume 0-100, mute, lyrics, intercept, jump m:ss, overdrive, idle, dossier, calm, keys, galaxy, black box, showcase, postcard, settings, theme <name>, tape 0.5-1.5, loop m:ss m:ss, loop off, self-destruct <minutes>|song|cancel".into(),
             Some(Comando::Muto) => { self.zitto(); String::new() }
             Some(Comando::Testi) => { self.testi_si(); String::new() }
             Some(Comando::Intercetta) => { self.info_at = Some(Instant::now()); self.regia.console = false; String::new() }
             Some(Comando::Tasti) => { self.regia.tasti = true; self.regia.console = false; String::new() }
             Some(Comando::Cerca(t)) => { self.q = t; self.search(); String::new() }
-            None => format!("«{}» non esiste, prova aiuto", text.trim()),
+            None => format!("“{}” does not exist, try help", text.trim()),
         };
         if !response.is_empty() { self.say(response.clone()); }
         self.regia.risposta = response;
@@ -953,7 +957,7 @@ impl App {
             self.say(format!(": {}", text.trim()));
             self.comando(&text);
             self.regia.focus = true;
-            if text.trim() == "riposo" { self.regia.console = false; }
+            if text.trim() == "idle" { self.regia.console = false; }
         }
         if esc { self.regia.console = false; }
         if !self.regia.console { e.surrender_focus(); }
@@ -991,13 +995,13 @@ impl App {
                 p.rect_filled(b, 0, if n == 0 { fg() } else { acc().gamma_multiply(1. - n as f32 / 75.) });
             }
         }
-        let audio = if g.kb > 0. { format!("{:.1} MB in {} pezzi", g.kb / 1024., g.pezzi) } else { "in attesa".into() };
-        let drm = g.licenza.map_or_else(|| if self.preview { "non serve, è un’anteprima".into() } else { "nessuna licenza chiesta".into() }, |ms| format!("licenza in {ms:.0} ms"));
+        let audio = if g.kb > 0. { format!("{:.1} MB in {} chunks", g.kb / 1024., g.pezzi) } else { "waiting".into() };
+        let drm = g.licenza.map_or_else(|| if self.preview { "not needed, it’s a preview".into() } else { "no license requested".into() }, |ms| format!("license in {ms:.0} ms"));
         for (i, (k, v)) in [
-            ("scheda", g.scheda.clone()), ("fotogrammi", g.fps.map_or("…".into(), |v| format!("{v:.0} al secondo"))),
+            ("gpu", g.scheda.clone()), ("frames", g.fps.map_or("…".into(), |v| format!("{v:.0} per second"))),
             ("audio", audio), ("bitrate", if g.bitrate > 0 { format!("{} kbps", g.bitrate) } else { "…".into() }), ("widevine", drm),
-            ("account", if self.auth { "collegato".into() } else { "solo anteprime".into() }),
-            ("processi", format!("{} e {}", std::process::id(), g.chrome)), ("sessione", tempo(self.t0.elapsed().as_secs_f64())),
+            ("account", if self.auth { "connected".into() } else { "previews only".into() }),
+            ("processes", format!("{} and {}", std::process::id(), g.chrome)), ("session", tempo(self.t0.elapsed().as_secs_f64())),
         ].into_iter().enumerate() {
             let y = r.top() + 192. + 23. * i as f32;
             t.painter().text(pos2(x, y), Align2::LEFT_TOP, k, font("mono", 13.), pieno());
@@ -1012,15 +1016,15 @@ impl App {
         let t = ui.new_child(egui::UiBuilder::new().max_rect(s).layer_id(layer));
         if t.interact(s, t.scope_id().with("chiudi tasti"), Sense::click()).clicked() { self.regia.tasti = false; }
         t.painter().rect_filled(s, 0, buio(0.97));
-        t.painter().text(pos2(56., 60.), Align2::LEFT_TOP, "Tasti", font("titolo", 44.), fg());
+        t.painter().text(pos2(56., 60.), Align2::LEFT_TOP, "Keys", font("titolo", 44.), fg());
         for (i, (k, v)) in [
-            ("u", "galassia"), ("x", "scatola nera"), ("w", "vetrina"), (",", "impostazioni"), ("e", "salva una cartolina"), ("<  >  0", "nastro: lento, veloce, normale"), ("o", "loop: inizio, fine, via"), ("z", "autodistruzione"),
-            ("/", "cerca"), (":", "terminale"), ("spazio", "play o pausa"), ("n  p", "successiva, precedente"), ("← →", "dieci secondi"), ("+ - m", "volume, muto"),
-            ("s  r", "casuale, ripeti"), ("j  k", "scorri l’elenco"), ("invio", "apri o suona"), ("esc", "indietro"), ("1-7", "sezioni"),
-            ("f", "tutta finestra"), ("v", "cambia scena"), ("c", "copertina vera"), ("d", "telemetria"), ("t", "testi a tempo"), ("i", "intercetta il brano"), ("l", "registro"), ("?", "questa pagina"), ("↑↑↓↓←→←→ba", "provalo"),
+            ("u", "galaxy"), ("x", "black box"), ("w", "showcase"), (",", "settings"), ("e", "save a postcard"), ("y", "share: copy the song link"), ("right click", "share a song from the list"), ("<  >  0", "tape: slower, faster, normal"), ("o", "loop: start, end, off"), ("z", "self-destruct"),
+            ("/", "search"), (":", "terminal"), ("space", "play or pause"), ("n  p", "next, previous"), ("← →", "ten seconds"), ("+ - m", "volume, mute"),
+            ("s  r", "shuffle, repeat"), ("j  k", "move through the list"), ("enter", "open or play"), ("esc", "back"), ("1-7", "sections"),
+            ("f", "full window"), ("v", "change scene"), ("c", "real cover"), ("d", "telemetry"), ("t", "synced lyrics"), ("i", "intercept the song"), ("l", "log"), ("?", "this page"), ("↑↑↓↓←→←→ba", "try it"),
         ].into_iter().enumerate() {
-            let (c, row) = ((i / 14) as f32, (i % 14) as f32);
-            let at = pos2(56. + c * (s.width() - 112.) / 2., 140. + row * ((s.height() - 176.) / 14.).min(44.));
+            let (c, row) = ((i / 15) as f32, (i % 15) as f32);
+            let at = pos2(56. + c * (s.width() - 112.) / 2., 140. + row * ((s.height() - 176.) / 15.).min(44.));
             t.painter().text(at, Align2::LEFT_TOP, k, font("mono", 16.), acc());
             line(&t, at + vec2(150., -1.), Align2::LEFT_TOP, v, font("testo", 17.), fg(), (s.width() - 112.) / 2. - 160.);
         }
@@ -1051,7 +1055,7 @@ impl App {
         if !self.ready {
             self.attesa.retain(|a| !matches!(a, Attesa::Cerca));
             self.attesa.push(Attesa::Cerca);
-            return self.say("cerco appena il lettore si collega");
+            return self.say("searching as soon as the player connects");
         }
         self.token += 1;
         let v = json!({"cmd": "api", "path": format!("/v1/catalog/{}/search", self.sf), "params": {"term": term, "types": "songs,albums,playlists", "limit": 25}});
@@ -1147,7 +1151,7 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
         }
         let mut x = 28.;
-        for (nome, k, d) in [("galassia", "u", Some(Dove::Galassia)), ("scatola nera", "x", Some(Dove::Scatola)), ("vetrina", "w", None), ("impostazioni", ",", Some(Dove::Impostazioni))] {
+        for (nome, k, d) in [("galaxy", "u", Some(Dove::Galassia)), ("black box", "x", Some(Dove::Scatola)), ("showcase", "w", None), ("settings", ",", Some(Dove::Impostazioni))] {
             let g = ui.painter().layout_no_wrap(nome.into(), font("testo", 14.5), Color32::PLACEHOLDER);
             let b = Rect::from_min_size(pos2(x, 21. - g.size().y / 2.), g.size());
             let (hit, c) = self.button(ui, b.expand2(vec2(9., 8.)), nome, k);
@@ -1199,7 +1203,7 @@ impl App {
     /// Titolo, barra del tempo e comandi. `r` è lo spazio disponibile.
     fn deck(&mut self, ui: &mut Ui, r: Rect, big: f32) {
         let empty = self.now.name.is_empty();
-        let title = if empty { "Niente in ascolto".into() } else { self.decoded(&self.now.name) };
+        let title = if empty { "Nothing playing".into() } else { self.decoded(&self.now.name) };
         // il corpo del titolo si adatta alla larghezza
         let base = 30. + if self.versi_si && !self.versi.is_empty() || self.a_cielo { 10. } else { 62. } * big;
         let f = font("titolo", base);
@@ -1207,8 +1211,8 @@ impl App {
         let size = (base * (r.width() / full.max(1.))).clamp((22. + 18. * big).min(base), base);
         let y = r.bottom() - 182.;
         line(ui, pos2(r.left(), y), Align2::LEFT_BOTTOM, &title, font("titolo", size), fg(), r.width());
-        let who = if empty { "Scegli una canzone e premi Invio".into() } else { format!("{}{}", self.now.sub, if self.preview { " (anteprima)" } else { "" }) };
-        line(ui, pos2(r.left(), y + 2.), Align2::LEFT_TOP, &who, font("testo", 16. + 4. * big), dim(), r.width());
+        let who = if empty { "Pick a song and press Enter".into() } else { format!("{}{}", self.now.sub, if self.preview { " (preview)" } else { "" }) };
+        line(ui, pos2(r.left(), y + 2.), Align2::LEFT_TOP, &who, font("testo", 16. + 4. * big), dim(), r.width() - 64.);
 
         // tempo
         let track = Rect::from_min_size(pos2(r.left(), y + 42.), vec2(r.width(), 4.));
@@ -1259,12 +1263,18 @@ impl App {
         if self.nudo {
             return;
         }
+        if !empty {
+            let at = pos2(r.right(), y + 13. + 2. * big);
+            let (hit, c) = self.button(ui, Align2::RIGHT_CENTER.anchor_size(at, vec2(48., 26.)), "share", "y");
+            ui.painter().text(at, Align2::RIGHT_CENTER, "share", font("testo", 14.), c);
+            if hit { self.key("y") }
+        }
         // comandi
         let w = r.width().min(360.);
         let cy = y + 102.;
         let at = |i: f32| pos2(r.left() + w * i, cy);
         let play = Rect::from_center_size(at(0.5), vec2(52., 52.));
-        let (hit, c) = self.button(ui, play, "play", "spazio");
+        let (hit, c) = self.button(ui, play, "play", "space");
         let sopra = c == acc();
         if self.playing || sopra {
             alone(ui.painter(), play, 7, 34, medio().gamma_multiply(if sopra { 0.60 } else { 0.38 }));
@@ -1287,8 +1297,8 @@ impl App {
             ui.painter().rect_filled(Rect::from_center_size(b.center() + vec2(9. * s, 0.), vec2(2.5, 16.)), 0, c);
             if hit { self.key(k) }
         }
-        let rep = if self.repeat == 1 { "ripeti 1" } else { "ripeti" };
-        for (a, x, k, text, on) in [(Align2::LEFT_CENTER, 0., "s", "casuale", self.shuffle), (Align2::RIGHT_CENTER, 1., "r", rep, self.repeat > 0)] {
+        let rep = if self.repeat == 1 { "repeat 1" } else { "repeat" };
+        for (a, x, k, text, on) in [(Align2::LEFT_CENTER, 0., "s", "shuffle", self.shuffle), (Align2::RIGHT_CENTER, 1., "r", rep, self.repeat > 0)] {
             let b = a.anchor_size(at(x), vec2(56., 32.));
             let (hit, c) = self.button(ui, b, k, k);
             ui.painter().text(at(x), a, text, font("testo", 14.), if on { acc() } else { c });
@@ -1300,7 +1310,7 @@ impl App {
     fn barra_volume(&mut self, ui: &Ui, r: Rect) {
         let lab = Rect::from_min_size(r.min, vec2(58., r.height()));
         let (hit, c) = self.button(ui, lab, "muto", "m");
-        ui.painter().text(lab.left_center(), Align2::LEFT_CENTER, if self.muto { "muto" } else { "volume" }, font("testo", 14.), if self.muto { acc() } else { c });
+        ui.painter().text(lab.left_center(), Align2::LEFT_CENTER, if self.muto { "muted" } else { "volume" }, font("testo", 14.), if self.muto { acc() } else { c });
         if hit { self.zitto(); }
         let b = Rect::from_min_max(pos2(lab.right() + 6., r.top()), pos2(r.right() - 38., r.bottom()));
         let resp = ui.interact(b.expand2(vec2(4., 4.)), ui.scope_id().with("volume"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1334,7 +1344,7 @@ impl App {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("volume grande"));
         let u = ui.new_child(egui::UiBuilder::new().max_rect(area).layer_id(layer));
         let (c, p) = (area.center(), u.painter());
-        let (v, cosa) = if nastro { (self.prefs.vel - 0.5, nastro::virgola(self.prefs.vel)) } else if self.muto { (0., "muto".into()) } else { (self.vol, format!("{:.0}", self.vol * 100.)) };
+        let (v, cosa) = if nastro { (self.prefs.vel - 0.5, nastro::giri(self.prefs.vel)) } else if self.muto { (0., "muted".into()) } else { (self.vol, format!("{:.0}", self.vol * 100.)) };
         p.rect_filled(Rect::from_center_size(c, vec2(300., 190.)), 0, buio(1.).gamma_multiply(0.86 * a));
         p.text(c - vec2(0., 18.), Align2::CENTER_CENTER, cosa, font("titolo", 112.), fg().gamma_multiply(a));
         for i in 0..40 {
@@ -1410,7 +1420,7 @@ impl App {
         line(&u, pos2(56., 56.), Align2::LEFT_TOP, &self.strappo(&self.now.name, k / 0.6), font("titolo", 52.), fg(), s.width() - 112.);
         line(&u, pos2(56., 122.), Align2::LEFT_TOP, &self.now.sub, font("testo", 20.), dim(), s.width() - 112.);
         if self.info.is_empty() {
-            line(&u, pos2(56., 190.), Align2::LEFT_TOP, "nessun dato per questo brano", font("mono", 16.), dim(), 600.);
+            line(&u, pos2(56., 190.), Align2::LEFT_TOP, "no data for this song", font("mono", 16.), dim(), 600.);
         }
         let mut left = if self.still { usize::MAX } else { ((k - 0.25).max(0.) * 160.) as usize };
         let gap = ((s.height() - 230.) / self.info.len().max(1) as f32).min(40.);
@@ -1457,7 +1467,7 @@ impl App {
         let id = ui.scope_id().with("cerca");
         let resp = ui.put(qr, egui::TextEdit::singleline(&mut self.q).id(id).frame(egui::Frame::NONE).font(font("mono", 15.)).text_color(fg())
             .desired_width(qr.width()).align(egui::Align2::LEFT_CENTER)
-            .hint_text(egui::RichText::new("/ cerca   : terminale   ? tasti").font(font("mono", 15.)).color(dim().gamma_multiply(0.75))));
+            .hint_text(egui::RichText::new("/ search   : terminal   ? keys").font(font("mono", 15.)).color(dim().gamma_multiply(0.75))));
         if std::mem::take(&mut self.focus_q) {
             resp.request_focus();
             let n = self.q.chars().count();
@@ -1490,7 +1500,7 @@ impl App {
         }
         if let Some(k) = hit { self.go(k) }
         if self.ready && !self.auth {
-            let g = ui.painter().layout_no_wrap("accedi con apple".into(), font("testo", 15.), fg());
+            let g = ui.painter().layout_no_wrap("sign in with apple".into(), font("testo", 15.), fg());
             let b = Rect::from_min_size(pos2(x, 85.), g.size() + vec2(24., 10.));
             let (h, c) = self.button(ui, b, "accedi", "");
             ui.painter().rect_filled(b, 5, if c == acc() { acc() } else { pieno() });
@@ -1512,7 +1522,7 @@ impl App {
         if let Some(y) = self.jump.take() {
             area = area.vertical_scroll_offset(y);
         }
-        let mut act = None;
+        let (mut act, mut link) = (None, None);
         let out = area.show_rows(&mut child, ROW, self.rows.len(), |ui, range| {
             let first = range.start;
             for i in range {
@@ -1538,6 +1548,7 @@ impl App {
                 let end = if d.song { tempo(d.ms / 1000.) } else { d.kind().into() };
                 line(ui, pos2(rr.right() - 16., y), Align2::RIGHT_CENTER, &end, font("mono", 12.), dim(), 80.);
                 if resp.double_clicked() { act = Some((i, true)) } else if resp.clicked() { act = Some((i, false)) }
+                if resp.secondary_clicked() { link = Some(i); }
             }
         });
         self.top = out.state.clamped_offset().y;
@@ -1545,6 +1556,7 @@ impl App {
             self.sel = i;
             if go { self.enter() }
         }
+        if let Some(i) = link { let r = self.rows.get(i).cloned(); self.condividi(r); }
 
         // registro
         if self.show_log {
@@ -1734,7 +1746,7 @@ impl eframe::App for App {
             if self.dove == Dove::Impostazioni && self.imp.riga == impostazioni::RIGA_TESTI { // anteprima della grandezza
                 let c = small.center();
                 ui.painter().rect_filled(Rect::from_center_size(c, vec2(small.width(), 92. * self.prefs.testi)), 0, buio(0.82));
-                line(ui, c, Align2::CENTER_CENTER, "così li leggi", font("titolo", 44. * self.prefs.testi), fg(), small.width() - 20.);
+                line(ui, c, Align2::CENTER_CENTER, "this is how they read", font("titolo", 44. * self.prefs.testi), fg(), small.width() - 20.);
             }
         }
         self.edges(ui, s);
@@ -1776,7 +1788,7 @@ impl eframe::App for App {
         self.cause = ui.ctx().repaint_causes().iter().map(ToString::to_string).collect();
         if self.first.is_none() {
             self.first = Some(self.t0.elapsed().as_millis());
-            self.say("finestra pronta");
+            self.say("window ready");
         }
         if moving || wide_moving || real_moving || tinge || guida || self.mouse != target {
             ui.ctx().request_repaint_after(self.passo());

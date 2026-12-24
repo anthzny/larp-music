@@ -33,7 +33,7 @@ impl Row {
             song: ty.contains("song") || ty.contains("music-video"),
             ty,
             play: play.to_owned(),
-            name: a["name"].as_str().unwrap_or("Senza titolo").to_owned(),
+            name: a["name"].as_str().unwrap_or("Untitled").to_owned(),
             sub,
             ms: a["durationInMillis"].as_f64().unwrap_or(0.),
             art: s(&a["artwork"]["url"]),
@@ -45,6 +45,16 @@ impl Row {
             id: s(&x["id"]), play: s(&x["id"]), ty: "songs".into(), song: true, name: s(&x["name"]),
             sub: s(&x["artist"]), ms: x["ms"].as_f64().unwrap_or(0.), art: s(&x["art"]),
         }
+    }
+    /// Indirizzo pubblico su Apple Music; chi non è nel catalogo (file caricati, playlist private) non ce l'ha.
+    pub fn link(&self, sf: &str) -> Option<String> {
+        let numero = |s: &&String| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let (tipo, id) = if let Some(id) = [&self.play, &self.id].into_iter().find(numero) {
+            (if self.ty.contains("music-video") { "music-video" } else if self.song { "song" } else { "album" }, id)
+        } else {
+            ("playlist", [&self.play, &self.id].into_iter().find(|s| s.starts_with("pl."))?)
+        };
+        Some(format!("https://music.apple.com/{sf}/{tipo}/{id}"))
     }
     fn save(&self) -> Value {
         json!([self.id, self.ty, self.play, self.song, self.name, self.sub, self.ms, self.art])
@@ -127,6 +137,16 @@ mod prove {
         assert_eq!(tempo(r.ms / 1000.), "1:01");
         let p = Row::api(&json!({"id":"p.1","type":"library-playlists","attributes":{"name":"Mia"}}));
         assert!(!p.song && p.play.is_empty() && p.kind() == "playlist");
+    }
+    #[test]
+    fn link_da_condividere() {
+        let r = |ty: &str, id: &str, play: &str| Row { ty: ty.into(), id: id.into(), play: play.into(), song: ty.contains("song") || ty.contains("video"), ..Row::default() }.link("it");
+        assert_eq!(r("library-songs", "i.1", "99").unwrap(), "https://music.apple.com/it/song/99");
+        assert_eq!(r("songs", "99", "").unwrap(), "https://music.apple.com/it/song/99");
+        assert_eq!(r("music-videos", "7", "7").unwrap(), "https://music.apple.com/it/music-video/7");
+        assert_eq!(r("albums", "5", "5").unwrap(), "https://music.apple.com/it/album/5");
+        assert_eq!(r("playlists", "pl.ab", "pl.ab").unwrap(), "https://music.apple.com/it/playlist/pl.ab");
+        assert!(r("library-songs", "i.1", "i.1").is_none() && r("library-playlists", "p.1", "").is_none() && r("songs", "", "").is_none());
     }
     #[test]
     fn memoria_rovinata_non_blocca() {

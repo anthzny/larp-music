@@ -147,13 +147,13 @@
   };
 
   window.larpDo = async m => {
-    if (!mk) { if (m.rid) send({ ev: 'reply', rid: m.rid, error: 'lettore non pronto' }); return; }
+    if (!mk) { if (m.rid) send({ ev: 'reply', rid: m.rid, error: 'player not ready' }); return; }
     try {
       const data = await cmds[m.cmd](m);
       if (m.rid) send({ ev: 'reply', rid: m.rid, data });
     } catch (e) {
       const error = String(e?.message || e?.name || e);
-      send(m.rid ? { ev: 'reply', rid: m.rid, error } : { ev: 'log', text: 'errore: ' + error });
+      send(m.rid ? { ev: 'reply', rid: m.rid, error } : { ev: 'log', text: 'error: ' + error });
     }
   };
 
@@ -179,7 +179,7 @@
       if (s !== lastSec) { lastSec = s; send({ ev: 'time', t: ora(), d: mk.currentPlaybackDuration }); }
     });
     mk.addEventListener('playbackBitrateDidChange', () => { send({ ev: 'bitrate', v: mk.bitrate }); send({ ev: 'log', text: 'bitrate ' + mk.bitrate + ' kbps' }); });
-    mk.addEventListener('mediaPlaybackError', e => send({ ev: 'log', text: 'errore di riproduzione: ' + (e?.message || e?.name || e) }));
+    mk.addEventListener('mediaPlaybackError', e => send({ ev: 'log', text: 'playback error: ' + (e?.message || e?.name || e) }));
     ready();
     state();
   }, 50);

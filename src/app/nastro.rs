@@ -38,7 +38,7 @@ impl Default for Nastro {
     }
 }
 
-pub fn virgola(v: f32) -> String { format!("{v:.2}").replace('.', ",") }
+pub fn giri(v: f32) -> String { format!("{v:.2}") }
 
 impl App {
     pub(super) fn manda_nastro(&self) {
@@ -50,7 +50,7 @@ impl App {
         let v = (v.clamp(0.5, 1.5) * 20.).round() / 20.;
         self.cambia_prefs(|p| p.vel = v);
         self.nastro.at = Some(Instant::now());
-        self.say(format!("nastro a {}", virgola(v)));
+        self.say(format!("tape at {}", giri(v)));
     }
 
     /// Una volta segna l'inizio, la seconda la fine, la terza lo toglie.
@@ -62,7 +62,7 @@ impl App {
             self.ripeti(Some((a.min(t), a.max(t))));
         } else if self.dur > 0. {
             self.nastro.a = Some(t);
-            self.say(format!("inizio del pezzo a {}, premi ancora per la fine", tempo(t)));
+            self.say(format!("loop starts at {}, press again to end it", tempo(t)));
         }
     }
 
@@ -74,11 +74,11 @@ impl App {
         match p {
             Some((a, b)) => {
                 self.send(json!({"cmd": "loop", "a": a, "b": b}));
-                self.say(format!("ripeto da {} a {}", tempo(a), tempo(b)));
+                self.say(format!("looping from {} to {}", tempo(a), tempo(b)));
             }
             None => {
                 self.send(json!({"cmd": "loop"}));
-                self.say("nessun pezzo da ripetere");
+                self.say("loop off");
             }
         }
     }
@@ -124,9 +124,9 @@ impl App {
             Innesco::Tra(m) => Some(Bomba::Ora(Instant::now() + Duration::from_secs_f64(m * 60.))),
         };
         let t = match i {
-            Innesco::Mai => "autodistruzione annullata".into(),
-            Innesco::Brano => "autodistruzione alla fine del brano".into(),
-            Innesco::Tra(m) => format!("autodistruzione tra {}", tempo(m * 60.)),
+            Innesco::Mai => "self-destruct cancelled".into(),
+            Innesco::Brano => "self-destruct when this song ends".into(),
+            Innesco::Tra(m) => format!("self-destruct in {}", tempo(m * 60.)),
         };
         self.say(t.clone());
         t
@@ -166,7 +166,7 @@ impl App {
         if s <= 0. {
             self.nastro.bomba = None;
             self.nastro.scoppio = Some(Instant::now());
-            self.say("autodistruzione");
+            self.say("self-destruct");
             if self.playing {
                 self.playing = false;
                 self.nastro.frena = true;
@@ -189,19 +189,19 @@ impl App {
         let c = pos2(s.center().x, s.height() * 0.42);
         u.painter().rect_filled(s, 0, buio(0.35 + 0.045 * (10. - m as f32)));
         u.painter().text(c, Align2::CENTER_CENTER, format!("{n:.0}"), font("titolo", 250. + 50. * k * k), rampa(1.).lerp_to_gamma(medio(), 1. - m as f32 / 10.));
-        u.painter().text(c + vec2(0., 190.), Align2::CENTER_CENTER, "z annulla", font("testo", 20.), dim());
+        u.painter().text(c + vec2(0., 190.), Align2::CENTER_CENTER, "z to cancel", font("testo", 20.), dim());
         if !self.still { u.ctx().request_repaint_after(self.passo()); }
     }
 
     /// Riga sotto la barra: solo quello che è fuori dal normale.
     pub(super) fn stato_nastro(&self) -> String {
         let mut v = vec![];
-        if (self.prefs.vel - 1.).abs() > 0.001 { v.push(format!("nastro {}", virgola(self.prefs.vel))); }
+        if (self.prefs.vel - 1.).abs() > 0.001 { v.push(format!("tape {}", giri(self.prefs.vel))); }
         if let Some((a, b)) = self.nastro.pezzo { v.push(format!("loop {} {}", tempo(a), tempo(b))); }
         else if let Some(a) = self.nastro.a { v.push(format!("loop {} …", tempo(a))); }
         match self.nastro.bomba {
-            Some(Bomba::Brano) => v.push("si spegne a fine brano".into()),
-            Some(Bomba::Ora(_)) => v.push(format!("si spegne tra {}", tempo(self.manca().unwrap_or(0.).ceil()))),
+            Some(Bomba::Brano) => v.push("off when this song ends".into()),
+            Some(Bomba::Ora(_)) => v.push(format!("off in {}", tempo(self.manca().unwrap_or(0.).ceil()))),
             None => {}
         }
         v.join("   ")

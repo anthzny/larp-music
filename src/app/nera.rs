@@ -8,11 +8,12 @@ pub fn unix() -> i64 {
 fn durata(s: f64) -> String {
     let m = (s / 60.) as u64;
     match (m / 60, m % 60) {
-        (0, 0) => format!("{s:.0} secondi"),
-        (0, 1) => "1 minuto".into(),
-        (0, m) => format!("{m} minuti"),
-        (1, m) => format!("1 ora e {m} min"),
-        (h, m) => format!("{h} ore e {m} min"),
+        (0, 0) if s < 1.5 => "1 second".into(),
+        (0, 0) => format!("{s:.0} seconds"),
+        (0, 1) => "1 minute".into(),
+        (0, m) => format!("{m} minutes"),
+        (1, m) => format!("1 hour {m} min"),
+        (h, m) => format!("{h} hours {m} min"),
     }
 }
 
@@ -23,37 +24,37 @@ impl App {
     }
 
     pub(super) fn scatola_nera(&mut self, ui: &mut Ui, r: Rect) {
-        self.titolo_pannello(ui, r, "Scatola nera");
+        self.titolo_pannello(ui, r, "Black box");
         if self.conti.as_ref().is_none_or(|(t, _)| t.elapsed() >= Duration::from_secs(1)) {
             self.conti = Some((Instant::now(), self.scatola.conti(unix())));
         }
         let c = self.conti.as_ref().unwrap().1.clone();
         let fondo = r.bottom() - 34.;
         if c.totale < 1. {
-            let t = if self.prefs.scatola { "È vuota. Si riempie mentre ascolti." } else { "È vuota e spenta." };
+            let t = if self.prefs.scatola { "Empty. It fills up as you listen." } else { "Empty, and switched off." };
             line(ui, pos2(r.left(), 124.), Align2::LEFT_TOP, t, font("testo", 18.), dim(), r.width());
         } else {
             self.quadrante(ui, r, &c, fondo - 34.);
         }
         // accesa o spenta, e la cancellazione in due colpi
-        let stato = if self.prefs.scatola { "spegni la registrazione" } else { "accendi la registrazione" };
+        let stato = if self.prefs.scatola { "stop recording" } else { "start recording" };
         let a = self.parola(ui, pos2(r.left(), fondo), stato, true);
         if a.1 { let si = !self.prefs.scatola; self.cambia_prefs(|p| p.scatola = si); self.conti = None; }
         let sicuro = self.cancella_at.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
-        let b = self.parola(ui, pos2(a.0.right() + 28., fondo), if sicuro { "premi ancora per cancellare tutto" } else { "cancella tutto" }, c.totale > 0.);
+        let b = self.parola(ui, pos2(a.0.right() + 28., fondo), if sicuro { "press again to erase it all" } else { "erase it all" }, c.totale > 0.);
         if b.1 {
             if sicuro { self.svuota_scatola(); } else { self.cancella_at = Some(Instant::now()); }
         }
         if sicuro { ui.ctx().request_repaint_after(Duration::from_secs(1)); }
-        line(ui, pos2(r.right() - 10., fondo), Align2::RIGHT_CENTER, "solo su questo computer", font("testo", 13.), dim().gamma_multiply(0.8), (r.right() - b.0.right() - 40.).max(1.));
+        line(ui, pos2(r.right() - 10., fondo), Align2::RIGHT_CENTER, "only on this computer", font("testo", 13.), dim().gamma_multiply(0.8), (r.right() - b.0.right() - 40.).max(1.));
     }
 
     pub(super) fn svuota_scatola(&mut self) {
         self.cancella_at = None;
         self.conti = None;
         match self.scatola.cancella() {
-            Ok(()) => self.say("scatola nera cancellata"),
-            Err(e) => self.say(format!("scatola nera non cancellata: {e}")),
+            Ok(()) => self.say("black box erased"),
+            Err(e) => self.say(format!("black box not erased: {e}")),
         }
     }
 
@@ -62,9 +63,9 @@ impl App {
         let top = 112.;
         line(ui, pos2(r.left(), top), Align2::LEFT_TOP, &durata(c.totale), font("titolo", (r.width() / 11.).clamp(34., 58.)), fg(), r.width());
         let conta = |n: usize, uno: &str, tanti: &str| format!("{n} {}", if n == 1 { uno } else { tanti });
-        let ascolti = if c.ascolti > 0 { format!("{}, ", conta(c.ascolti as usize, "ascolto", "ascolti")) } else { String::new() };
-        let sotto = format!("{ascolti}{}, {}{}", conta(c.brani, "canzone", "canzoni"), conta(c.artisti, "artista", "artisti"),
-            c.dal.as_ref().map(|d| format!(", dal {d}")).unwrap_or_default());
+        let ascolti = if c.ascolti > 0 { format!("{}, ", conta(c.ascolti as usize, "play", "plays")) } else { String::new() };
+        let sotto = format!("{ascolti}{}, {}{}", conta(c.brani, "song", "songs"), conta(c.artisti, "artist", "artists"),
+            c.dal.as_ref().map(|d| format!(", since {d}")).unwrap_or_default());
         line(ui, pos2(r.left(), top + 68.), Align2::LEFT_TOP, &sotto, font("testo", 16.), dim(), r.width());
 
         // orologio di 24 ore: raggi lunghi quanto si è ascoltato
@@ -92,7 +93,7 @@ impl App {
             p.text(o + Vec2::angled(a) * (lato * 0.465), Align2::CENTER_CENTER, h, font("mono", 12.), dim());
         }
         let punta = (0..24).max_by(|a, b| c.ore[*a].total_cmp(&c.ore[*b])).unwrap_or(0);
-        p.text(o, Align2::CENTER_CENTER, format!("ore {punta}"), font("mono", 13.), fg());
+        p.text(o, Align2::CENTER_CENTER, format!("{punta:02}:00"), font("mono", 13.), fg());
 
         // ultimi quattordici giorni
         let gr = Rect::from_min_max(pos2(r.left(), y0 + lato + 26.), pos2(r.left() + lato, fondo - 20.));
@@ -148,6 +149,6 @@ impl App {
 mod prove {
     #[test]
     fn durate_a_parole() {
-        for (s, t) in [(12., "12 secondi"), (61., "1 minuto"), (3599., "59 minuti"), (3700., "1 ora e 1 min"), (7300., "2 ore e 1 min")] { assert_eq!(super::durata(s), t); }
+        for (s, t) in [(1.2, "1 second"), (12., "12 seconds"), (61., "1 minute"), (3599., "59 minutes"), (3700., "1 hour 1 min"), (7300., "2 hours 1 min")] { assert_eq!(super::durata(s), t); }
     }
 }

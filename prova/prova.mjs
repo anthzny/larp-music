@@ -26,12 +26,12 @@ async function run(fn) {
 }
 await run(async since => {
   let s = await until(s => s.primo != null); check('finestra', s, s?.primo + ' ms'); pid = s.pid;
-  if ((await st()).quiete) await cmd('comando:quiete');
+  if ((await st()).quiete) await cmd('comando:calm');
   check('accensione catodica comandabile', (await st('accensione')).accensione);
   s = await until(s => s.pronto); check('lettore pronto', s, since() + ' ms');
   s = await until(s => s.righe > 20); check('classifica', s, since() + ' ms');
   await cmd('cerca:daft punk');
-  s = await until(s => s.percorso === '~/cerca'); check('ricerca', s?.righe > 5, s?.registro.at(-1));
+  s = await until(s => s.percorso === '~/search'); check('ricerca', s?.righe > 5, s?.registro.at(-1));
   await cmd('tasto:invio');
   s = await until(s => s.suona && s.pos >= 2 && s.copertina); check('suona, con copertina', s, s?.brano);
   check('riquadro di GNOME', execSync('busctl --user list --no-legend | grep -c larp_prova || true').toString().trim() === '1');
@@ -49,17 +49,17 @@ await run(async since => {
   await cmd('tasto:f'); await sleep(900); await cmd(`foto:${out}/largo.png`);
   writeFileSync(out + '/prova.ttml', '<tt><p begin="0" end="8">questo è un verso di prova</p><p begin="8" end="400">'+[...'ogni parola si accende mentre arriva'.split(' ')].map((w,i)=>`<span begin="${10+i*3}" end="${13+i*3}">${w}</span>`).join(' ')+'</p><p begin="400" end="500">il prossimo aspetta qui sotto</p></tt>');
   s = await st('ttml:' + out + '/prova.ttml'); check('testo a tempo', s.versi === 3 && s.verso === 1); await sleep(700); await cmd(`foto:${out}/testo.png`); await cmd('ttml:');
-  for (const modo of ['ascii', 'tunnel', 'vinile', 'ologramma', 'globo', 'elica', 'città']) {
-    check(`scena ${modo}`, (await st(`comando:modo ${modo}`)).modo === modo);
-    await sleep(['ascii', 'tunnel', 'vinile'].includes(modo) ? 120 : 700); check(`foto ${modo}`, await cmd(`foto:${out}/modo-${modo}.png`) === 'ok');
+  for (const modo of ['ascii', 'tunnel', 'vinyl', 'hologram', 'globe', 'helix', 'city']) {
+    check(`scena ${modo}`, (await st(`comando:mode ${modo}`)).modo === modo);
+    await sleep(['ascii', 'tunnel', 'vinyl'].includes(modo) ? 120 : 700); check(`foto ${modo}`, await cmd(`foto:${out}/modo-${modo}.png`) === 'ok');
   }
   check('v cicla le scene', (await st('tasto:v')).modo === 'ascii');
   check('console si apre con :', (await st('tasto::')).console);
-  check('tab completa', (await st('completa:modo vi')).comando_testo === 'modo vinile');
-  check('console rifiuta numeri invalidi', (await st('comando:volume NaN')).risposta.includes('non esiste'));
+  check('tab completa', (await st('completa:mode vi')).comando_testo === 'mode vinyl');
+  check('console rifiuta numeri invalidi', (await st('comando:volume NaN')).risposta.includes('does not exist'));
   check('console volume', Math.abs((await st('comando:volume 25')).vol - .25) < .001);
-  check('console salto', (await st('comando:salto 0:10')).pos === 10);
-  check('console risponde nel registro', (await st('comando:aiuto')).registro.at(-1).includes('modo ascii'));
+  check('console salto', (await st('comando:jump 0:10')).pos === 10);
+  check('console risponde nel registro', (await st('comando:help')).registro.at(-1).includes('mode ascii'));
   await st('completa:over'); await sleep(250); await cmd(`foto:${out}/console.png`);
   check('console si chiude con esc', !(await st('tasto:esc')).console);
   await cmd('tasto:d');
@@ -72,32 +72,32 @@ await run(async since => {
   for (const key of ['su', 'su', 'giu', 'giu', 'sinistra', 'destra', 'sinistra', 'destra', 'b', 'a']) await cmd(`tasto:${key}`);
   check('konami attiva overdrive', (await st()).turbo_attivato);
   await sleep(650); await cmd(`foto:${out}/overdrive.png`);
-  s = await st('comando:quiete'); check('quiete ferma overdrive', s.quiete && s.overdrive === 0 && !s.frammenti);
-  await cmd('comando:quiete');
+  s = await st('comando:calm'); check('quiete ferma overdrive', s.quiete && s.overdrive === 0 && !s.frammenti);
+  await cmd('comando:calm');
   check('riposo automatico dopo inattività', (await st('inattivo:61')).riposo);
   await sleep(500); await cmd(`foto:${out}/riposo.png`);
   check('input esce dal riposo', !(await st('tasto:v')).riposo);
-  check('comando riposo', (await st('comando:riposo')).riposo);
-  await cmd('tasto:v'); await cmd('comando:modo ascii');
+  check('comando riposo', (await st('comando:idle')).riposo);
+  await cmd('tasto:v'); await cmd('comando:mode ascii');
   check('nessuna lettura proc a pannello chiuso', (await st()).letture_proc === reads);
   await cmd('tasto:c'); await sleep(500); await cmd(`foto:${out}/vera.png`); await cmd('tasto:c'); await cmd('tasto:f');
   check('pagina dei tasti', (await st('tasto:?')).tasti); await sleep(100); await cmd(`foto:${out}/tasti.png`); check('esc la chiude', !(await st('tasto:esc')).tasti);
-  const n = (await st()).brano; await cmd('comando:modo ologramma'); await cmd('tasto:n');
-  s = await until(s => s.brano !== n && s.frammenti); check('cambio a frammenti', s); await sleep(120); await cmd(`foto:${out}/cambio.png`); await cmd('comando:modo ascii');
+  const n = (await st()).brano; await cmd('comando:mode hologram'); await cmd('tasto:n');
+  s = await until(s => s.brano !== n && s.frammenti); check('cambio a frammenti', s); await sleep(120); await cmd(`foto:${out}/cambio.png`); await cmd('comando:mode ascii');
   s = await until(s => s.brano !== n && s.suona); check('successiva', s, s?.brano); check('il volume resta', await until(s => Math.abs(s.vol_vero - s.vol ** 2) < .01, 2000));
   await cmd('tasto:spazio'); await sleep(1500); s = await st(); await sleep(1500); check('pausa', !s.suona && (await st()).pos === s.pos);
   await cmd('tasto:n'); await sleep(60); await cmd('tasto:spazio'); await sleep(3000); s = await st(); await sleep(1200); check('pausa durante il caricamento', !s.suona && (await st()).pos === s.pos, s.brano);
   await cmd('tasto:g');
   s = await st(); for (let i = 0; i < s.album; i++) await cmd('tasto:j');
-  await cmd('tasto:invio'); s = await until(s => s.prima?.[1] && s.percorso !== '~/cerca'); check('album aperto', s, s?.percorso);
-  await cmd('tasto:esc'); check('indietro', (await st()).percorso === '~/cerca');
+  await cmd('tasto:invio'); s = await until(s => s.prima?.[1] && s.percorso !== '~/search'); check('album aperto', s, s?.percorso);
+  await cmd('tasto:esc'); check('indietro', (await st()).percorso === '~/search');
   await sleep(5000); const c = use(), h = (await st()).fotogrammi; await sleep(4000); const d = use(), k = (await st()).fotogrammi;
   check('pausa senza animazione continua', k - h <= 3);
   console.log(`     in pausa: CPU app ${((d.app - c.app) / 4).toFixed(1)}%, chrome ${((d.chrome - c.chrome) / 4).toFixed(1)}%, ${k - h} fotogrammi in 4 s`);
 });
 await run(async () => {
   let s = await until(s => s.primo != null); check('secondo avvio: contenuto subito', s?.righe > 20 && s.brano, `${s?.primo} ms, ${s?.righe} righe, ${s?.brano}`);
-  await until(s => s.pronto); await cmd('play');
+  await cmd('tasto:,'); await until(s => s.pronto); await sleep(300); check('il lettore pronto non chiude le impostazioni', (await st()).dove === 'Impostazioni'); await cmd('tasto:esc'); await cmd('play');
   s = await until(s => s.suona); check('riprende l’ultima canzone', s, s?.brano);
 });
 if (process.argv[3] !== 'sola') { const n = await novita(); check('novità', n === 0); }

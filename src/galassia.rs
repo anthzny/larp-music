@@ -56,7 +56,7 @@ fn principale(sub: &str) -> &str {
         fine = fine.min(i);
     }
     match sub[..fine].trim() {
-        "" if sub.is_empty() => "Sconosciuto",
+        "" if sub.is_empty() => "Unknown",
         "" => sub,
         primo => primo,
     }
@@ -391,7 +391,7 @@ mod prove {
         assert!(g.rotta(0, 10).is_empty() && g.trova("1", "a", "b").is_none());
         assert!(vista().sotto(&g, [0.; 2], [0.; 2], 1., 10.).is_none());
         let uno = Galassia::nuova([riga("1", "a", "")]);
-        assert_eq!(uno.artisti[0].nome, "Sconosciuto");
+        assert_eq!(uno.artisti[0].nome, "Unknown");
         assert!(uno.rotta(0, 0).is_empty() && uno.rotta(5, 3).is_empty() && uno.rotta(0, 3) == [0]);
     }
 }

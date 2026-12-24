@@ -124,17 +124,17 @@ impl App {
         if std::env::var_os("LARP_PROVA").is_none() {
             std::thread::spawn(|| std::process::Command::new("xdg-open").arg(CASA).status());
         }
-        self.say(format!("apro {CASA}"));
+        self.say(format!("opening {CASA}"));
     }
 
     /// Chi l'ha fatta e l'invito a lasciare una stella; `da` è dove finiscono i pulsanti a sinistra.
     pub(super) fn autore(&mut self, ui: &Ui, destra: Pos2, da: f32) {
         let scritta = |t: &str, f: &str| ui.painter().layout_no_wrap(t.to_owned(), font(f, 14.5), Color32::PLACEHOLDER);
-        let (invito, nome, cuore) = (scritta("lascia una stella", "testo"), scritta("developed by anthzny", "testo"), scritta("<3", "mono"));
+        let (invito, nome, cuore) = (scritta("leave a star", "testo"), scritta("developed by anthzny", "testo"), scritta("<3", "mono"));
         let b = Align2::RIGHT_CENTER.anchor_size(destra, invito.size());
         let o = pos2(b.left() - 15., destra.y - 1.);
         let resp = ui.interact(Rect::from_min_max(pos2(o.x - 12., b.top() - 6.), b.max + vec2(6., 6.)), ui.scope_id().with("stella"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("apre GitHub nel browser");
+            .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("opens GitHub in your browser");
         let k = ui.ctx().animate_bool_with_time(ui.scope_id().with("stella piena"), resp.hovered(), if self.still { 0. } else { 0.18 });
         let p = ui.painter();
         if k > 0. { alone(p, Rect::from_center_size(o, vec2(6., 6.)), 3, 18, caldo().gamma_multiply(0.7 * k)); }
@@ -171,7 +171,7 @@ impl App {
             let k = (peso[i] - 1.) / 1.5;
             if scelto || u > 74. { line(ui, pos2(b.left() + 9., b.bottom() - 9.), Align2::LEFT_BOTTOM, nome, font("titolo", 14. + 8. * k), c, b.width() - 12.); }
             if scelto { p.rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() - 3.), b.max), 0, tema::col(t.accento)); }
-            if album && self.tema_album.is_none() { line(ui, b.min + vec2(9., 10.), Align2::LEFT_TOP, "suona qualcosa", font("testo", 12.5), dim(), b.width() - 14.); }
+            if album && self.tema_album.is_none() { line(ui, b.min + vec2(9., 10.), Align2::LEFT_TOP, "play something", font("testo", 12.5), dim(), b.width() - 14.); }
         }
         hit
     }

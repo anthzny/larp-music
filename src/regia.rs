@@ -2,12 +2,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-pub const MODI: [&str; 7] = ["ascii", "tunnel", "vinile", "ologramma", "globo", "elica", "città"];
-pub const COMANDI: [&str; 37] = ["galassia", "impostazioni", "scatola nera", "vetrina", "cartolina", "nastro ", "loop ", "loop via", "autodistruzione ", "autodistruzione brano", "autodistruzione annulla", "tema brace", "tema viola", "tema matrix", "tema ghiaccio", "tema sangue", "tema copertina", "muto", "testi", "intercetta", "cerca ", "tasti", "modo ascii", "modo tunnel", "modo vinile", "modo ologramma", "modo globo", "modo elica", "modo città", "volume ", "salto ", "quiete", "overdrive", "riposo", "dossier", "stella", "aiuto"];
+pub const MODI: [&str; 7] = ["ascii", "tunnel", "vinyl", "hologram", "globe", "helix", "city"];
+pub const COMANDI: [&str; 38] = ["share", "galaxy", "settings", "black box", "showcase", "postcard", "tape ", "loop ", "loop off", "self-destruct ", "self-destruct song", "self-destruct cancel", "theme ember", "theme violet", "theme matrix", "theme ice", "theme blood", "theme cover", "mute", "lyrics", "intercept", "search ", "keys", "mode ascii", "mode tunnel", "mode vinyl", "mode hologram", "mode globe", "mode helix", "mode city", "volume ", "jump ", "calm", "overdrive", "idle", "dossier", "star", "help"];
 const KONAMI: [&str; 10] = ["su", "su", "giu", "giu", "sinistra", "destra", "sinistra", "destra", "b", "a"];
 
 #[derive(Debug, PartialEq)]
-pub enum Comando { Modo(usize), Volume(f32), Salto(f64), Quiete, Overdrive, Riposo, Dossier, Stella, Aiuto, Tasti, Muto, Testi, Intercetta, Cerca(String), Galassia, Impostazioni, Scatola, Vetrina, Cartolina, Nastro(f32), Loop(Option<(f64, f64)>), Bomba(Innesco), Tema(usize) }
+pub enum Comando { Modo(usize), Volume(f32), Salto(f64), Quiete, Overdrive, Riposo, Dossier, Stella, Aiuto, Tasti, Muto, Testi, Intercetta, Cerca(String), Galassia, Impostazioni, Scatola, Vetrina, Cartolina, Condividi, Nastro(f32), Loop(Option<(f64, f64)>), Bomba(Innesco), Tema(usize) }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Innesco { Tra(f64), Brano, Mai } // minuti
@@ -25,25 +25,25 @@ fn numero(t: &str, min: f32, max: f32) -> Option<f32> {
 pub fn parse(s: &str) -> Option<Comando> {
     let words: Vec<_> = s.split_whitespace().collect();
     match words.as_slice() {
-        ["modo", m] => MODI.iter().position(|v| v == m || (*m == "citta" && *v == "città")).map(Comando::Modo),
+        ["mode", m] => MODI.iter().position(|v| v == m).map(Comando::Modo),
         ["volume", v] => v.parse::<f32>().ok().filter(|v| v.is_finite() && (0. ..=100.).contains(v)).map(|v| Comando::Volume(v / 100.)),
-        ["salto", t] => istante(t).map(Comando::Salto),
-        ["tema", t] => crate::tema::NOMI.iter().position(|v| v == t).map(Comando::Tema),
-        ["nastro", v] => numero(v, 0.5, 1.5).map(Comando::Nastro),
-        ["loop", "via"] => Some(Comando::Loop(None)),
+        ["jump", t] => istante(t).map(Comando::Salto),
+        ["theme", t] => crate::tema::NOMI.iter().position(|v| v == t).map(Comando::Tema),
+        ["tape", v] => numero(v, 0.5, 1.5).map(Comando::Nastro),
+        ["loop", "off"] => Some(Comando::Loop(None)),
         ["loop", a, b] => Some((istante(a)?, istante(b)?)).filter(|(a, b)| b > a).map(|p| Comando::Loop(Some(p))),
-        ["autodistruzione", "annulla"] => Some(Comando::Bomba(Innesco::Mai)),
-        ["autodistruzione", "brano"] => Some(Comando::Bomba(Innesco::Brano)),
-        ["autodistruzione", m] => numero(m, 0.1, 600.).map(|m| Comando::Bomba(Innesco::Tra(m.into()))),
-        ["galassia"] => Some(Comando::Galassia), ["impostazioni"] => Some(Comando::Impostazioni),
-        ["scatola", "nera"] | ["scatola"] => Some(Comando::Scatola),
-        ["vetrina"] => Some(Comando::Vetrina), ["cartolina"] => Some(Comando::Cartolina),
-        ["cerca", rest @ ..] if !rest.is_empty() => Some(Comando::Cerca(rest.join(" "))),
-        ["muto"] => Some(Comando::Muto), ["testi"] => Some(Comando::Testi), ["intercetta"] => Some(Comando::Intercetta),
-        ["tasti"] => Some(Comando::Tasti),
-        ["quiete"] => Some(Comando::Quiete), ["overdrive"] => Some(Comando::Overdrive),
-        ["riposo"] => Some(Comando::Riposo), ["dossier"] => Some(Comando::Dossier),
-        ["stella"] => Some(Comando::Stella), ["aiuto"] => Some(Comando::Aiuto), _ => None,
+        ["self-destruct", "cancel"] => Some(Comando::Bomba(Innesco::Mai)),
+        ["self-destruct", "song"] => Some(Comando::Bomba(Innesco::Brano)),
+        ["self-destruct", m] => numero(m, 0.1, 600.).map(|m| Comando::Bomba(Innesco::Tra(m.into()))),
+        ["galaxy"] => Some(Comando::Galassia), ["settings"] => Some(Comando::Impostazioni),
+        ["black", "box"] => Some(Comando::Scatola),
+        ["showcase"] => Some(Comando::Vetrina), ["postcard"] => Some(Comando::Cartolina), ["share"] => Some(Comando::Condividi),
+        ["search", rest @ ..] if !rest.is_empty() => Some(Comando::Cerca(rest.join(" "))),
+        ["mute"] => Some(Comando::Muto), ["lyrics"] => Some(Comando::Testi), ["intercept"] => Some(Comando::Intercetta),
+        ["keys"] => Some(Comando::Tasti),
+        ["calm"] => Some(Comando::Quiete), ["overdrive"] => Some(Comando::Overdrive),
+        ["idle"] => Some(Comando::Riposo), ["dossier"] => Some(Comando::Dossier),
+        ["star"] => Some(Comando::Stella), ["help"] => Some(Comando::Aiuto), _ => None,
     }
 }
 
@@ -182,19 +182,19 @@ mod tests {
     use super::*;
     #[test]
     fn comandi_validati() {
-        for (i, m) in MODI.iter().enumerate() { assert_eq!(parse(&format!("modo {m}")), Some(Comando::Modo(i))); }
-        assert_eq!(parse("salto 1:05"), Some(Comando::Salto(65.)));
+        for (i, m) in MODI.iter().enumerate() { assert_eq!(parse(&format!("mode {m}")), Some(Comando::Modo(i))); }
+        assert_eq!(parse("jump 1:05"), Some(Comando::Salto(65.)));
         assert_eq!(parse("volume 25"), Some(Comando::Volume(0.25)));
-        for s in ["volume NaN", "volume inf", "volume -1", "volume 101", "salto 1:60", "salto -1:00", "modo finto", "quiete extra", "cerca"] { assert_eq!(parse(s), None, "{s}"); }
-        assert_eq!(parse("nastro 0,8"), Some(Comando::Nastro(0.8)));
+        for s in ["volume NaN", "volume inf", "volume -1", "volume 101", "jump 1:60", "jump -1:00", "mode fake", "calm extra", "search"] { assert_eq!(parse(s), None, "{s}"); }
+        assert_eq!(parse("tape 0.8"), Some(Comando::Nastro(0.8)));
         assert_eq!(parse("loop 0:30 1:05"), Some(Comando::Loop(Some((30., 65.)))));
-        assert_eq!(parse("loop via"), Some(Comando::Loop(None)));
-        assert_eq!(parse("autodistruzione 25"), Some(Comando::Bomba(Innesco::Tra(25.))));
-        assert_eq!(parse("tema ghiaccio"), Some(Comando::Tema(3)));
-        for s in ["nastro 2", "nastro x", "loop 1:00 0:30", "loop 1:00", "autodistruzione -3", "autodistruzione NaN", "tema finto"] { assert_eq!(parse(s), None, "{s}"); }
-        assert_eq!(parse("cerca  daft punk"), Some(Comando::Cerca("daft punk".into())));
+        assert_eq!(parse("loop off"), Some(Comando::Loop(None)));
+        assert_eq!(parse("self-destruct 25"), Some(Comando::Bomba(Innesco::Tra(25.))));
+        assert_eq!(parse("theme ice"), Some(Comando::Tema(3)));
+        for s in ["tape 2", "tape x", "loop 1:00 0:30", "loop 1:00", "self-destruct -3", "self-destruct NaN", "theme fake"] { assert_eq!(parse(s), None, "{s}"); }
+        assert_eq!(parse("search  daft punk"), Some(Comando::Cerca("daft punk".into())));
         let mut r = Regia::new();
-        r.testo = "modo vi".into(); r.completa(); assert_eq!(r.testo, "modo vinile");
+        r.testo = "mode vi".into(); r.completa(); assert_eq!(r.testo, "mode vinyl");
         r.testo = "inesistente".into(); r.completa(); assert_eq!(r.testo, "inesistente");
         assert!(COMANDI.iter().filter(|s| !s.ends_with(' ')).all(|s| parse(s).is_some()));
     }

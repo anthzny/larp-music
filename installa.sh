@@ -11,10 +11,10 @@ cat > "$apps/larp-music.desktop" <<D
 [Desktop Entry]
 Type=Application
 Name=larp-music
-Comment=Apple Music nativo
+Comment=Apple Music for Linux
 Exec=$HOME/.local/bin/larp-music
 Icon=larp-music
 Categories=AudioVideo;Audio;Player;
 StartupWMClass=larp-music
 D
-echo "installato: larp-music"
+echo "installed: larp-music"

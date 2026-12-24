@@ -68,7 +68,7 @@ fn main() {
     let sock = env("LARP_SOCK", run.join("larp-music-2.sock"));
     let cmd = std::env::args().nth(1).unwrap_or("mostra".into());
     if !["mostra", "play", "next", "prev"].contains(&cmd.as_str()) {
-        eprintln!("uso: larp-music [play|next|prev]");
+        eprintln!("usage: larp-music [play|next|prev]");
         std::process::exit(2);
     }
     if let Ok(mut s) = UnixStream::connect(&sock) {
@@ -76,7 +76,7 @@ fn main() {
         return;
     }
     if cmd != "mostra" {
-        eprintln!("larp-music non è aperto");
+        eprintln!("larp-music is not running");
         std::process::exit(1);
     }
     if let Err(e) = serve(data, sock) {

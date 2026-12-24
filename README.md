@@ -8,7 +8,7 @@
 
 ![Galaxy: every star is a song, grouped by artist](docs/galassia.jpg)
 
-The interface is in Italian. [README in italiano](README.it.md).
+[README in italiano](README.it.md).
 
 ## What it does that a normal player doesn't
 
@@ -19,6 +19,7 @@ The interface is in Italian. [README in italiano](README.it.md).
 - **Self-destruct** (`z`): a sleep timer that ends with a tape stop and a CRT switch-off.
 - **Black box** (`x`): your real listening stats, stored only on your computer. You can turn it off and wipe it.
 - **Showcase** (`w`): the app performs by itself. Any key stops it and puts everything back.
+- **Share** (`y`, or `share` next to the artist): copies the song's Apple Music link, ready to paste in any chat. Right-click a song in the list to share that one.
 - **Seven scenes** (`v`), six themes (`,`), a terminal (`:`), live telemetry (`d`), synced lyrics (`t`) and postcards (`e`).
 
 | | |

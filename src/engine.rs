@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const APPLE: &str = "https://music.apple.com/it/search";
-const LOGIN: &str = "https://music.apple.com/it/new";
+const LOGIN: &str = "https://music.apple.com/it/new?l=en-GB";
 const ENGINE_JS: &str = include_str!("../engine.js");
 const BLOCKED: &[&str] = &[
     "*.mzstatic.com/*", "*.css", "*.css?*", "*.woff2", "*.woff", "*.jpg", "*.webp", "*.png",
@@ -157,11 +157,11 @@ impl Chrome {
         let (tx, rx) = channel();
         self.pending.lock().unwrap().insert(id, tx);
         if !self.write(id, session, method, params) {
-            return Err("chrome chiuso".into());
+            return Err("chrome closed".into());
         }
         let r = rx.recv_timeout(Duration::from_secs(20));
         self.pending.lock().unwrap().remove(&id);
-        r.map_err(|_| format!("{method}: chrome non risponde"))?
+        r.map_err(|_| format!("{method}: chrome is not responding"))?
     }
 
     fn attach(&self, target: &str) -> Result<String, String> {
@@ -209,7 +209,7 @@ fn supervise(data: PathBuf, tx: Sender<In>, rx: Receiver<In>, sink: Sink) {
         let chrome = match Chrome::start(&data, gen_, &extra, tx.clone()) {
             Ok(c) => c,
             Err(e) => {
-                log(format!("chrome non parte: {e}"));
+                log(format!("chrome will not start: {e}"));
                 return;
             }
         };
@@ -220,7 +220,7 @@ fn supervise(data: PathBuf, tx: Sender<In>, rx: Receiver<In>, sink: Sink) {
         match end {
             End::Quit => return,
             End::Crash => {
-                log("il lettore si è chiuso, lo riavvio".into());
+                log("the player closed, restarting it".into());
                 std::thread::sleep(Duration::from_secs(1));
             }
             End::Login => {
@@ -256,7 +256,7 @@ fn play(c: &Chrome, rx: &Receiver<In>, sink: &Sink, log: &dyn Fn(String)) -> End
             return End::Crash;
         }
     };
-    log("chrome invisibile agganciato, nessuna porta aperta".into());
+    log("hidden chrome attached, no open ports".into());
     let mut load = Some(Instant::now());
     let (mut pronto, mut tentativi) = (false, 0);
     let mut net: HashMap<String, (&'static str, String, f64)> = HashMap::new();
@@ -264,7 +264,7 @@ fn play(c: &Chrome, rx: &Receiver<In>, sink: &Sink, log: &dyn Fn(String)) -> End
         if load.is_some_and(|t| t <= Instant::now()) {
             load = None;
             if tentativi > 0 {
-                log(format!("apple non risponde, ricarico (tentativo {tentativi})"));
+                log(format!("apple is not responding, reloading (attempt {tentativi})"));
             }
             tentativi += 1;
             match c.call(&s, "Page.navigate", json!({"url": APPLE})) {
@@ -274,7 +274,7 @@ fn play(c: &Chrome, rx: &Receiver<In>, sink: &Sink, log: &dyn Fn(String)) -> End
                     }
                 }
                 Ok(r) => {
-                    log(format!("apple non raggiungibile ({}), riprovo tra 3 s", r["errorText"].as_str().unwrap_or("?")));
+                    log(format!("apple unreachable ({}), trying again in 3 s", r["errorText"].as_str().unwrap_or("?")));
                     load = Some(Instant::now() + Duration::from_secs(3));
                 }
                 Err(e) => {
@@ -312,7 +312,7 @@ fn play(c: &Chrome, rx: &Receiver<In>, sink: &Sink, log: &dyn Fn(String)) -> End
                 let u = p["request"]["url"].as_str().unwrap_or("");
                 let host = u.split('/').nth(2).unwrap_or("");
                 let kind = if u.contains("acquireWebPlaybackLicense") {
-                    "licenza widevine"
+                    "widevine license"
                 } else if host.starts_with("aod") || host.starts_with("audio-ssl") {
                     "audio"
                 } else {
@@ -343,11 +343,11 @@ fn login(data: &PathBuf, gen_: u64, tx: &Sender<In>, rx: &Receiver<In>, log: &dy
     let c = match Chrome::start(data, gen_, &extra, tx.clone()) {
         Ok(c) => c,
         Err(e) => {
-            log(format!("finestra di accesso non aperta: {e}"));
+            log(format!("sign-in window did not open: {e}"));
             return false;
         }
     };
-    log("accedi nella finestra di apple, poi si chiude da sola".into());
+    log("sign in on the apple window, it closes by itself".into());
     let mut session = String::new();
     let mut quit = false;
     loop {
@@ -357,7 +357,7 @@ fn login(data: &PathBuf, gen_: u64, tx: &Sender<In>, rx: &Receiver<In>, log: &dy
                 break;
             }
             Ok(In::Eof(g)) if g == gen_ => {
-                log("finestra di accesso chiusa".into());
+                log("sign-in window closed".into());
                 break;
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -367,7 +367,7 @@ fn login(data: &PathBuf, gen_: u64, tx: &Sender<In>, rx: &Receiver<In>, log: &dy
             let Ok(l) = c.call("", "Target.getTargets", json!({})) else { continue };
             let page = l["targetInfos"].as_array().into_iter().flatten().find(|t| t["type"] == "page");
             let Some(page) = page else {
-                log("finestra di accesso chiusa".into());
+                log("sign-in window closed".into());
                 break;
             };
             session = c.attach(page["targetId"].as_str().unwrap_or("")).unwrap_or_default();
@@ -377,7 +377,7 @@ fn login(data: &PathBuf, gen_: u64, tx: &Sender<In>, rx: &Receiver<In>, log: &dy
         match c.call(&session, "Runtime.evaluate", json!({"expression": js, "returnByValue": true})) {
             Ok(r) if r["result"]["value"] == true => {
                 std::thread::sleep(Duration::from_secs(1)); // il sito finisce di salvare
-                log("accesso riuscito".into());
+                log("signed in".into());
                 break;
             }
             Ok(_) => {}

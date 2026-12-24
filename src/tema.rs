@@ -15,7 +15,7 @@ pub struct Tema {
 }
 
 /// L'ultimo si calcola dalla copertina.
-pub const NOMI: [&str; 6] = ["brace", "viola", "matrix", "ghiaccio", "sangue", "copertina"];
+pub const NOMI: [&str; 6] = ["ember", "violet", "matrix", "ice", "blood", "cover"];
 
 const fn h(v: u32) -> Rgb {
     [(v >> 16) as f32 / 255., ((v >> 8) & 255) as f32 / 255., (v & 255) as f32 / 255.]

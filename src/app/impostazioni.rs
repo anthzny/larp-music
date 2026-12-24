@@ -59,8 +59,8 @@ pub struct Pannello {
 }
 
 const VOCI: [&str; 13] = [
-    "tema", "scena", "copertina vera", "pioggia di segni", "scintille", "grandezza testi", "60 fotogrammi al secondo",
-    "velocità nastro", "freno", "riposo dopo", "scatola nera", "registro", "animazioni ridotte",
+    "theme", "scene", "real cover", "glyph rain", "sparks", "lyrics size", "60 frames per second",
+    "tape speed", "brake", "idle after", "black box", "log", "reduced motion",
 ];
 pub const RIGA_TESTI: usize = 5;
 /// Come si leggono: colori e scene, poi la colonna dell'immagine e quella del suono.
@@ -126,9 +126,9 @@ impl App {
             4 => Controllo::Cursore(p.faville / 1.5, cento(p.faville)),
             5 => Controllo::Cursore((p.testi - 0.7) / 0.9, cento(p.testi)),
             6 => si(p.fps60),
-            7 => Controllo::Cursore(p.vel - 0.5, nastro::virgola(p.vel)),
-            8 => Controllo::Scelte(&["spento", "corto", "giradischi", "lungo"], p.freno),
-            9 => Controllo::Scelte(&["mai", "30 s", "1 min", "2 min", "5 min"], p.riposo),
+            7 => Controllo::Cursore(p.vel - 0.5, nastro::giri(p.vel)),
+            8 => Controllo::Scelte(&["off", "short", "turntable", "long"], p.freno),
+            9 => Controllo::Scelte(&["never", "30 s", "1 min", "2 min", "5 min"], p.riposo),
             10 => si(p.scatola),
             11 => si(self.show_log),
             _ => si(self.still),
@@ -182,7 +182,7 @@ impl App {
     }
 
     pub(super) fn impostazioni(&mut self, ui: &mut Ui, r: Rect) {
-        self.titolo_pannello(ui, r, "Impostazioni");
+        self.titolo_pannello(ui, r, "Settings");
         let (testa, piede, destra) = (r.top() + 116., r.bottom() - 62., r.right() - 10.);
         let alto = piede - testa;
         if r.width() >= 600. && alto >= 500. { // colori e scene a tutta larghezza, il resto su due colonne
@@ -216,9 +216,9 @@ impl App {
         }
         let diverso = self.imp.prima.is_some_and(|p| p != self.scelte());
         let y = r.bottom() - 34.;
-        let a = self.parola(ui, pos2(r.left(), y), "rimetti com’era", diverso);
+        let a = self.parola(ui, pos2(r.left(), y), "undo changes", diverso);
         if a.1 && let Some(p) = self.imp.prima { self.rimetti(p); }
-        let b = self.parola(ui, pos2(a.0.right() + 28., y), "valori di partenza", true);
+        let b = self.parola(ui, pos2(a.0.right() + 28., y), "defaults", true);
         self.autore(ui, pos2(r.right() - 10., y), b.0.right() + 24.);
         if b.1 { self.rimetti(Scelte { prefs: Prefs::default(), scena: 0, vera: false, registro: true, quiete: false }); }
     }
@@ -270,7 +270,7 @@ impl App {
     /// Titolo grande e modo per uscire, uguale in tutti i pannelli.
     pub(super) fn titolo_pannello(&mut self, ui: &mut Ui, r: Rect, t: &str) {
         line(ui, pos2(r.left(), 52.), Align2::LEFT_TOP, t, font("titolo", 38.), fg(), r.width() - 120.);
-        let g = ui.painter().layout_no_wrap("esc chiudi".into(), font("testo", 14.), Color32::PLACEHOLDER);
+        let g = ui.painter().layout_no_wrap("esc close".into(), font("testo", 14.), Color32::PLACEHOLDER);
         let b = Rect::from_min_size(pos2(r.right() - g.size().x - 10., 68.), g.size());
         let (hit, c) = self.button(ui, b.expand(8.), "chiudi pannello", "");
         ui.painter().galley(b.min, g, c);
