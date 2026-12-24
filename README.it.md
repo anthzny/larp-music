@@ -27,7 +27,7 @@ Funzioni (tutte anche nella barra in alto o nel terminale):
 
 Chicche:
 - `v` cambia scena: ascii, tunnel, vinile e quattro nuvole 3D di 40.000 glifi: ologramma, globo, elica, città. Resta quella scelta anche al riavvio.
-- `:` terminale con completamento (`Tab`): `galassia`, `impostazioni`, `scatola nera`, `vetrina`, `cartolina`, `tema`, `nastro`, `loop`, `autodistruzione`, `cerca`, `modo`, `volume`, `muto`, `testi`, `intercetta`, `salto`, `overdrive`, `riposo`, `dossier`, `quiete`, `tasti`, `aiuto`.
+- `:` terminale con completamento (`Tab`): `galassia`, `impostazioni`, `scatola nera`, `vetrina`, `cartolina`, `tema`, `nastro`, `loop`, `autodistruzione`, `cerca`, `modo`, `volume`, `muto`, `testi`, `intercetta`, `salto`, `overdrive`, `riposo`, `dossier`, `quiete`, `stella`, `tasti`, `aiuto`.
 - `d` telemetria vera, una lettura al secondo e solo a pannello aperto: CPU e RAM di app e Chrome da `/proc`, audio scaricato, bitrate, licenza Widevine, scheda video.
 - `t` testi a tempo, a tutta finestra (servono l'account e un brano che li abbia).
 - `i` intercetta: scheda del brano dal catalogo Apple (autori, etichetta, ISRC, UPC, formati).
@@ -40,3 +40,9 @@ Le scene non reagiscono al suono: l'audio è protetto e non si può analizzare.
 Il test `node prova/prova.mjs <cartella>` controlla le chicche e salva `modo-ascii.png`, `modo-tunnel.png`, `modo-vinile.png`, `modo-ologramma.png`, dossier, overdrive e riposo. Il socket di prova (`LARP_PROVA=1`) accetta anche `comando:...`, `completa:...`, `inattivo:61`, `accensione`; il JSON espone modo, console, quiete, riposo, overdrive, accensione, frammenti e misure del dossier. `inattivo` modifica solo l’orologio dell’inattività per evitare un minuto aggiuntivo nel test.
 
 `python3 prova/shader.py` compila e collega lo shader in OpenGL 3.3 core e OpenGL ES 3.0 con EGL surfaceless/Mesa, senza aprire finestre o socket.
+
+---
+
+Developed by [anthzny](https://github.com/anthzny) <3
+
+Se ti ha fatto sorridere, [lascia una stella](https://github.com/anthzny/larp-music).

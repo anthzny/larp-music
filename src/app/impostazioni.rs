@@ -59,15 +59,17 @@ pub struct Pannello {
 }
 
 const VOCI: [&str; 13] = [
-    "tema", "scena", "copertina vera", "pioggia di segni", "scintille", "grandezza testi", "fotogrammi",
+    "tema", "scena", "copertina vera", "pioggia di segni", "scintille", "grandezza testi", "60 fotogrammi al secondo",
     "velocità nastro", "freno", "riposo dopo", "scatola nera", "registro", "animazioni ridotte",
 ];
 pub const RIGA_TESTI: usize = 5;
-const NO_SI: &[&str] = &["no", "sì"];
+/// Come si leggono: colori e scene, poi la colonna dell'immagine e quella del suono.
+const ORDINE: [usize; 13] = [0, 1, 3, 4, 5, 2, 6, 12, 7, 8, 9, 10, 11];
 
 enum Controllo {
     Scelte(&'static [&'static str], usize),
     Cursore(f32, String), // da 0 a 1
+    Interruttore(bool),
 }
 
 impl App {
@@ -114,7 +116,7 @@ impl App {
 
     fn controllo(&self, i: usize) -> Controllo {
         let p = &self.prefs;
-        let si = |v: bool| Controllo::Scelte(NO_SI, v.into());
+        let si = Controllo::Interruttore;
         let cento = |v: f32| format!("{:.0}%", v * 100.);
         match i {
             0 => Controllo::Scelte(&tema::NOMI, p.tema),
@@ -123,7 +125,7 @@ impl App {
             3 => Controllo::Cursore(p.pioggia / 1.5, cento(p.pioggia)),
             4 => Controllo::Cursore(p.faville / 1.5, cento(p.faville)),
             5 => Controllo::Cursore((p.testi - 0.7) / 0.9, cento(p.testi)),
-            6 => Controllo::Scelte(&["30", "60"], p.fps60.into()),
+            6 => si(p.fps60),
             7 => Controllo::Cursore(p.vel - 0.5, nastro::virgola(p.vel)),
             8 => Controllo::Scelte(&["spento", "corto", "giradischi", "lungo"], p.freno),
             9 => Controllo::Scelte(&["mai", "30 s", "1 min", "2 min", "5 min"], p.riposo),
@@ -163,14 +165,17 @@ impl App {
     pub(super) fn frecce(&mut self, k: &str) {
         let n = VOCI.len();
         match k {
-            "su" | "k" => self.imp.riga = (self.imp.riga + n - 1) % n,
-            "giu" | "j" => self.imp.riga = (self.imp.riga + 1) % n,
+            "su" | "k" | "giu" | "j" => {
+                let qui = ORDINE.iter().position(|i| *i == self.imp.riga).unwrap_or(0);
+                self.imp.riga = ORDINE[(qui + if matches!(k, "su" | "k") { n - 1 } else { 1 }) % n];
+            }
             _ => {
                 let d = if k == "sinistra" { -1. } else { 1. };
                 let i = self.imp.riga;
                 match self.controllo(i) {
                     Controllo::Scelte(l, v) => self.scegli(i, (v as isize + d as isize).rem_euclid(l.len() as isize) as usize),
                     Controllo::Cursore(v, _) => self.scorri(i, v + d * if i == 7 { 0.05 } else { 0.0556 }),
+                    Controllo::Interruttore(v) => self.scegli(i, (!v).into()),
                 }
             }
         }
@@ -178,52 +183,88 @@ impl App {
 
     pub(super) fn impostazioni(&mut self, ui: &mut Ui, r: Rect) {
         self.titolo_pannello(ui, r, "Impostazioni");
-        let testa = r.top() + 116.;
-        let gap = ((r.bottom() - 62. - testa) / (VOCI.len() as f32 + 0.7)).clamp(26., 45.);
-        let lab = (r.width() * 0.29).clamp(128., 200.);
-        let mut y = testa;
-        for (i, voce) in VOCI.iter().enumerate() {
-            let h = if i == 0 { gap * 1.7 } else { gap };
-            let rr = Rect::from_min_size(pos2(r.left() - 14., y), vec2(r.width() + 14., h));
-            let sopra = ui.interact(rr, ui.scope_id().with(("voce", i)), Sense::click());
-            if sopra.clicked() { self.imp.riga = i; }
-            if self.imp.riga == i {
-                sfuma(ui.painter(), rr, &[medio().gamma_multiply(0.20), pieno().gamma_multiply(0.20), pieno().gamma_multiply(0.05)]);
-                ui.painter().rect_filled(Rect::from_min_size(rr.min, vec2(3., h)), 0, caldo());
-            }
-            let cy = rr.center().y;
-            line(ui, pos2(r.left(), cy), Align2::LEFT_CENTER, voce, font("testo", 15.5), if self.imp.riga == i { fg() } else { dim() }, lab - 10.);
-            let c = Rect::from_min_max(pos2(r.left() + lab, rr.top()), pos2(r.right() - 10., rr.bottom()));
-            match self.controllo(i) {
-                Controllo::Scelte(l, v) => {
-                    let n = if i == 0 { self.temi(ui, c, v) } else { self.segmenti(ui, c, i, l, v) };
-                    if let Some(n) = n { self.imp.riga = i; self.scegli(i, n); }
-                }
-                Controllo::Cursore(v, t) => {
-                    let b = Rect::from_min_max(pos2(c.left(), cy - 2.), pos2(c.right() - 60., cy + 2.));
-                    let d = ui.interact(b.expand2(vec2(6., 11.)), ui.scope_id().with(("cursore", i)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if let Some(p) = d.interact_pointer_pos() {
-                        self.imp.riga = i;
-                        self.scorri(i, (p.x - b.left()) / b.width());
-                    }
-                    let p = ui.painter();
-                    p.rect_filled(b, 0, fg().gamma_multiply(0.14));
-                    let x = b.left() + b.width() * v;
-                    let zero = if i == 7 { b.left() + b.width() * 0.5 } else { b.left() }; // il nastro parte dal centro
-                    sfuma(p, Rect::from_x_y_ranges(zero.min(x)..=zero.max(x), b.y_range()), &[pieno(), rampa(0.3 + 0.7 * v)]);
-                    if i == 7 { p.rect_filled(Rect::from_center_size(pos2(zero, cy), vec2(1.5, 12.)), 0, dim()); }
-                    p.rect_filled(Rect::from_center_size(pos2(x, cy), vec2(5., 16.)), 0, fg());
-                    p.text(pos2(c.right(), cy), Align2::RIGHT_CENTER, t, font("mono", 13.), fg());
+        let (testa, piede, destra) = (r.top() + 116., r.bottom() - 62., r.right() - 10.);
+        let alto = piede - testa;
+        if r.width() >= 600. && alto >= 500. { // colori e scene a tutta larghezza, il resto su due colonne
+            let temi = Rect::from_min_max(pos2(r.left(), testa), pos2(destra, testa + (alto * 0.2).clamp(100., 170.)));
+            if let Some(n) = self.tessere_temi(ui, temi, self.prefs.tema) { self.imp.riga = 0; self.scegli(0, n); }
+            let scene = Rect::from_min_size(pos2(r.left(), temi.bottom() + 12.), vec2(temi.width(), (alto * 0.16).clamp(84., 130.)));
+            if let Some(n) = self.tessere_scene(ui, scene, self.regia.modo) { self.imp.riga = 1; self.scegli(1, n); }
+            for (i, q) in [(0, temi), (1, scene)] { if self.imp.riga == i { self.segno(ui, q); } }
+            let (cima, col) = (scene.bottom() + 20., (temi.width() - 44.) / 2.);
+            let u = ((piede - cima) / 6.75).clamp(36., 56.);
+            for (c, voci) in [&ORDINE[2..8], &ORDINE[8..]].into_iter().enumerate() {
+                let (x, mut y) = (r.left() + (col + 44.) * c as f32, cima);
+                for &i in voci {
+                    let h = u * match self.controllo(i) { Controllo::Cursore(..) => 1.25, Controllo::Scelte(..) => 1.45, Controllo::Interruttore(_) => 1. };
+                    self.voce(ui, i, Rect::from_min_size(pos2(x, y), vec2(col, h)), None);
+                    y += h;
                 }
             }
-            y += h;
+        } else { // finestra piccola: una voce per riga
+            let gap = (alto / (VOCI.len() as f32 + 1.)).clamp(24., 45.);
+            let lab = (r.width() * 0.36).clamp(128., 200.);
+            let mut y = testa;
+            for i in ORDINE {
+                let q = Rect::from_min_max(pos2(r.left(), y), pos2(destra, y + if i == 0 { gap * 2. } else { gap }));
+                if i == 0 {
+                    if let Some(n) = self.tessere_temi(ui, q.shrink2(vec2(0., 3.)), self.prefs.tema) { self.imp.riga = 0; self.scegli(0, n); }
+                    if self.imp.riga == 0 { self.segno(ui, q); }
+                } else { self.voce(ui, i, q, Some(lab)); }
+                y = q.bottom();
+            }
         }
         let diverso = self.imp.prima.is_some_and(|p| p != self.scelte());
         let y = r.bottom() - 34.;
         let a = self.parola(ui, pos2(r.left(), y), "rimetti com’era", diverso);
         if a.1 && let Some(p) = self.imp.prima { self.rimetti(p); }
         let b = self.parola(ui, pos2(a.0.right() + 28., y), "valori di partenza", true);
+        self.autore(ui, pos2(r.right() - 10., y), b.0.right() + 24.);
         if b.1 { self.rimetti(Scelte { prefs: Prefs::default(), scena: 0, vera: false, registro: true, quiete: false }); }
+    }
+
+    /// La voce su cui agiscono le frecce.
+    fn segno(&self, ui: &Ui, r: Rect) {
+        ui.painter().rect_filled(Rect::from_min_max(pos2(r.left() - 12., r.top() + 4.), pos2(r.left() - 9., r.bottom() - 4.)), 0, caldo());
+    }
+
+    /// Una voce: nome e controllo su due righe, oppure affiancati a distanza `lab`.
+    fn voce(&mut self, ui: &mut Ui, i: usize, r: Rect, lab: Option<f32>) {
+        let resp = ui.interact(r, ui.scope_id().with(("voce", i)), Sense::click());
+        if resp.clicked() { self.imp.riga = i; }
+        if self.imp.riga == i { self.segno(ui, r); }
+        let c = if self.imp.riga == i || resp.hovered() { fg() } else { dim() };
+        let nome = |a: Pos2, w: f32| line(ui, a, Align2::LEFT_CENTER, VOCI[i], font("testo", 15.5), c, w);
+        let cy = r.center().y;
+        match self.controllo(i) {
+            Controllo::Interruttore(v) => {
+                nome(pos2(r.left(), cy), r.width() - 52.);
+                self.interruttore(ui, pos2(r.right(), cy), i, v);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.scegli(i, (!v).into()); }
+            }
+            Controllo::Scelte(l, v) => {
+                let q = if let Some(lab) = lab { nome(pos2(r.left(), cy), lab - 10.); Rect::from_min_max(pos2(r.left() + lab, r.top()), r.max) }
+                    else { nome(pos2(r.left(), r.top() + r.height() * 0.28), r.width()); Rect::from_min_max(pos2(r.left(), r.top() + r.height() * 0.46), pos2(r.right(), r.bottom() - r.height() * 0.06)) };
+                if let Some(n) = self.segmenti(ui, q, i, l, v) { self.imp.riga = i; self.scegli(i, n); }
+            }
+            Controllo::Cursore(v, t) => {
+                let (b, ty) = if let Some(lab) = lab { nome(pos2(r.left(), cy), lab - 10.); (Rect::from_min_max(pos2(r.left() + lab, cy - 2.), pos2(r.right() - 56., cy + 2.)), cy) }
+                    else { let (a, y) = (r.top() + r.height() * 0.32, r.top() + r.height() * 0.72); nome(pos2(r.left(), a), r.width() - 60.); (Rect::from_min_max(pos2(r.left(), y - 2.), pos2(r.right(), y + 2.)), a) };
+                let d = ui.interact(b.expand2(vec2(6., 11.)), ui.scope_id().with(("cursore", i)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if let Some(p) = d.interact_pointer_pos() {
+                    self.imp.riga = i;
+                    self.scorri(i, (p.x - b.left()) / b.width());
+                }
+                let (p, y) = (ui.painter(), b.center().y);
+                p.rect_filled(b, 0, fg().gamma_multiply(0.14));
+                let x = b.left() + b.width() * v;
+                let zero = if i == 7 { b.center().x } else { b.left() }; // il nastro parte dal centro
+                sfuma(p, Rect::from_x_y_ranges(zero.min(x)..=zero.max(x), b.y_range()), &[pieno(), rampa(0.3 + 0.7 * v)]);
+                if i == 7 { p.rect_filled(Rect::from_center_size(pos2(zero, y), vec2(1.5, 12.)), 0, dim()); }
+                p.rect_filled(Rect::from_center_size(pos2(x, y), if d.hovered() || d.dragged() { vec2(7., 20.) } else { vec2(5., 16.) }), 0, fg());
+                p.text(pos2(r.right(), ty), Align2::RIGHT_CENTER, t, font("mono", 13.), fg());
+            }
+        }
     }
 
     /// Titolo grande e modo per uscire, uguale in tutti i pannelli.
@@ -265,28 +306,17 @@ impl App {
         }
         hit
     }
-
-    /// Ogni tema si mostra con la sua rampa.
-    fn temi(&self, ui: &Ui, c: Rect, on: usize) -> Option<usize> {
-        let n = tema::NOMI.len() as f32;
-        let w = (c.width() - 8. * (n - 1.)) / n;
-        let mut hit = None;
-        for (i, nome) in tema::NOMI.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(c.left() + (w + 8.) * i as f32, c.top() + 9.), vec2(w, c.height() - 34.));
-            let t = Tema::numero(i, self.tema_album.as_ref());
-            let (h, col) = self.button(ui, Rect::from_min_max(r.min, pos2(r.right(), c.bottom())), nome, "");
-            sfuma(ui.painter(), r, &t.tinte.map(tema::col));
-            if i == on { ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() + 3.), pos2(r.right(), r.bottom() + 5.)), 0, fg()); }
-            line(ui, pos2(r.left(), r.bottom() + 7.), Align2::LEFT_TOP, nome, font("testo", 13.), if i == on { fg() } else { col }, w + 6.);
-            if h { hit = Some(i); }
-        }
-        hit
-    }
 }
 
 #[cfg(test)]
 mod prove {
     use super::*;
+    #[test]
+    fn le_frecce_passano_da_ogni_voce() {
+        let mut o = ORDINE;
+        o.sort_unstable();
+        assert!(o.into_iter().eq(0..VOCI.len()));
+    }
     #[test]
     fn preferenze_dal_disco() {
         let p = Prefs { tema: 3, vel: 0.8, testi: 1.25, freno: 0, scatola: false, ..Prefs::default() };

@@ -91,11 +91,13 @@ if (gruppo === 'vista') {
     check('galassia: esc esce', (await st('tasto:esc')).dove === 'Elenco'); check('galassia: comando', (await st('comando:galassia')).dove === 'Galassia'); await cmd('tasto:u');
     // impostazioni
     await clic(311, 22); s = await until(s => s.dove === 'Impostazioni', 1500); check('impostazioni: pulsante', s); const com = JSON.stringify([s.prefs, s.modo, s.vera, s.quiete]);
-    await clic(860, 145); s = await until(s => s.tema === 'matrix' && s.colore[1] > .9, 2000); check('impostazioni: tema dal vivo', s, s?.colore.map(v => v.toFixed(2)) ?? JSON.stringify([(await st()).tema, (await st()).dove, (await st()).colore])); await foto('impostazioni');
-    x('mousemove', 943, 294, 'mousedown', 1); x('mousemove', 700, 294); await sleep(120); x('mouseup', 1); await sleep(100); check('impostazioni: cursore', (await st()).prefs.pioggia < .3, (await st()).prefs.pioggia);
+    await clic(820, 170); s = await until(s => s.tema === 'matrix' && s.colore[1] > .9, 2000); check('impostazioni: tema dal vivo', s, s?.colore.map(v => v.toFixed(2)) ?? JSON.stringify([(await st()).tema, (await st()).dove, (await st()).colore])); await foto('impostazioni');
+    await clic(1104, 170); s = await until(s => s.tema === 'copertina', 1500); check('impostazioni: il tema copertina si sceglie col mouse', s); await sleep(800); await foto('impostazioni-copertina'); await clic(1104, 170); await sleep(200);
+    x('mousemove', 673, 397, 'mousedown', 1); x('mousemove', 500, 397); await sleep(120); x('mouseup', 1); await sleep(100); check('impostazioni: cursore', (await st()).prefs.pioggia < .3, (await st()).prefs.pioggia);
     const voci = [[1, 'modo'], [2, 'vera'], [4, 'faville'], [5, 'testi'], [6, 'fps60'], [7, 'vel'], [8, 'freno'], [9, 'riposo'], [10, 'scatola'], [12, 'quiete']], leggi = (s, k) => k in s.prefs ? s.prefs[k] : s[k], ferme = [];
     for (const [i, k] of voci) { s = await st('voce:' + i); const d = leggi(s, k), e = leggi(await st('tasto:destra'), k); if (d === e) ferme.push(k); } check('impostazioni: ogni voce cambia con le frecce', !ferme.length, ferme.join(' '));
     s = await until(s => quasi(s.passo, s.vel, .001) && s.vel > 1, 1500); check('impostazioni: il nastro si sente subito', s, s?.passo); await foto('impostazioni-cambiate');
+    await clic(1100, 726); check('impostazioni: la stella apre il progetto', (await st()).registro.some(t => t === 'apro https://github.com/anthzny/larp-music'));
     await clic(505, 726); s = await st(); check('impostazioni: rimetti com’era', JSON.stringify([s.prefs, s.modo, s.vera, s.quiete]) === com); await sleep(700); await cmd('tasto:esc');
     // vetrina
     await cmd('comando:tema sangue'); await cmd('comando:modo elica'); await sleep(700); const diverso = (a, b) => a === b ? '' : JSON.parse(a).map((v, i) => [v, JSON.parse(b)[i]].map(v => JSON.stringify(v))).filter(([a, b]) => a !== b).join(' invece di '), chi = s => JSON.stringify([s.prefs, s.modo, s.vera, s.largo, s.dove, s.vista, s.vel, s.pezzo, s.vol, s.colore]); let prima = chi(await st());

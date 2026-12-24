@@ -21,6 +21,7 @@ mod cielo;
 mod impostazioni;
 mod nastro;
 mod nera;
+mod tessere;
 mod vetrina;
 
 use impostazioni::{Pannello, Prefs};
@@ -243,7 +244,9 @@ impl App {
             .args(["get", "org.gnome.desktop.interface", "enable-animations"])
             .output().is_ok_and(|o| o.stdout.starts_with(b"false")));
         let prefs = Prefs::leggi(store.get("prefs"));
-        let tinta = Tema::numero(prefs.tema, None);
+        // i colori dell'ultimo album valgono anche prima che arrivi una copertina
+        let tema_album = Tema::leggi(store.get("tinte"));
+        let tinta = Tema::numero(prefs.tema, tema_album.as_ref());
         tema::metti(tinta);
         colora(&cc.egui_ctx);
         let mut a = Self {
@@ -256,7 +259,7 @@ impl App {
             focus_q: false, seeking: None, arts: channel(), art: String::new(), has_art: false, changed: now,
             clicked: now - Duration::from_secs(9), click: [0.5; 2], mouse: Vec2::ZERO, time: 0., last_frame: now,
             real: store.get("vera") == true, wide: false, show_log: store.get("registro") != false, still, shots: vec![], frames: 0, mosse: 0, cause: vec![], store, regia: Regia::new(),
-            prefs, dove: Dove::Elenco, imp: Pannello::default(), tinta: (tinta, tinta, now), tema_album: None, nastro: nastro::Nastro::default(), cielo: cielo::Spazio::default(),
+            prefs, dove: Dove::Elenco, imp: Pannello::default(), tinta: (tinta, tinta, now), tema_album, nastro: nastro::Nastro::default(), cielo: cielo::Spazio::default(),
             cielo_store: Store::open(data.join("galassia.json")), scatola: Scatola::apri(data.join("scatola-nera.jsonl"), prefs.scatola), conti: None, cancella_at: None,
             vetrina: None, cartolina: None, lampo: None, a_cielo: false, nudo: false,
         };
@@ -895,7 +898,8 @@ impl App {
                 "riposo mentre suona, muovi il mouse per uscire".into()
             }
             Some(Comando::Dossier) => { self.dossier(); format!("dossier: {}", self.regia.dossier) }
-            Some(Comando::Aiuto) => "cerca <testo>, modo ascii|tunnel|vinile|ologramma|globo|elica|città, volume 0-100, muto, testi, intercetta, salto m:ss, overdrive, riposo, dossier, quiete, tasti, galassia, scatola nera, vetrina, cartolina, impostazioni, tema <nome>, nastro 0,5-1,5, loop m:ss m:ss, loop via, autodistruzione <minuti>|brano|annulla".into(),
+            Some(Comando::Stella) => { self.stella(); "grazie <3".into() }
+            Some(Comando::Aiuto) => "stella, cerca <testo>, modo ascii|tunnel|vinile|ologramma|globo|elica|città, volume 0-100, muto, testi, intercetta, salto m:ss, overdrive, riposo, dossier, quiete, tasti, galassia, scatola nera, vetrina, cartolina, impostazioni, tema <nome>, nastro 0,5-1,5, loop m:ss m:ss, loop via, autodistruzione <minuti>|brano|annulla".into(),
             Some(Comando::Muto) => { self.zitto(); String::new() }
             Some(Comando::Testi) => { self.testi_si(); String::new() }
             Some(Comando::Intercetta) => { self.info_at = Some(Instant::now()); self.regia.console = false; String::new() }
@@ -1604,7 +1608,9 @@ impl eframe::App for App {
         while let Ok((id, px)) = self.arts.1.try_recv() {
             if id == self.art && let Some(gl) = &gl {
                 self.gfx.cover(gl, 640, &px);
-                self.tema_album = Some(Tema::da_pixel(&px));
+                let t = Tema::da_pixel(&px);
+                self.store.set("tinte", t.scrivi());
+                self.tema_album = Some(t);
                 self.pixel = px;
                 (self.has_art, self.changed) = (true, Instant::now());
             }

@@ -85,14 +85,25 @@ impl Tema {
     pub fn numero(n: usize, copertina: Option<&Tema>) -> Tema {
         FISSI.get(n).copied().or(copertina.copied()).unwrap_or(FISSI[0])
     }
+    pub fn scrivi(&self) -> serde_json::Value {
+        let mut v = self.tinte.to_vec();
+        v.extend([self.fondo, self.pieno, self.accento, self.testo, self.tenue]);
+        serde_json::json!(v)
+    }
+    pub fn leggi(v: &serde_json::Value) -> Option<Tema> {
+        let c: Vec<Rgb> = serde_json::from_value(v.clone()).ok()?;
+        let [a, b, m, d, e, fondo, pieno, accento, testo, tenue] = c.try_into().ok()?;
+        let t = Tema { tinte: [a, b, m, d, e], fondo, pieno, accento, testo, tenue };
+        c_sta(&t).then_some(t)
+    }
     /// Colori presi dall'album: le due tinte che contano di più, la più scura nelle ombre.
     pub fn da_pixel(px: &[u8]) -> Tema {
         const N: usize = 36;
-        let (mut peso, mut sat, mut n) = ([0_f32; N], 0., 0.);
+        let (mut peso, mut vivi) = ([0_f32; N], vec![]);
         for c in px.chunks_exact(4).step_by(37) {
             let (t, s, v) = hsv([c[0] as f32 / 255., c[1] as f32 / 255., c[2] as f32 / 255.]);
             peso[(t * N as f32) as usize % N] += s * s * v;
-            (sat, n) = (sat + s * v, n + 1.);
+            vivi.push(s * v);
         }
         let liscio: [f32; N] = std::array::from_fn(|i| peso[i] * 2. + peso[(i + 1) % N] + peso[(i + N - 1) % N]);
         let forte = |ok: &dyn Fn(usize) -> bool| (0..N).filter(|i| ok(*i)).max_by(|a, b| liscio[*a].total_cmp(&liscio[*b])).unwrap_or(0);
@@ -100,9 +111,11 @@ impl Tema {
         let lontano = |i: usize| { let d = i.abs_diff(a); d.min(N - d) };
         let b = forte(&|i| lontano(i) >= 4);
         let tinta = |i: usize| (i as f32 + 0.5) / N as f32;
-        // in bianco e nero restano argento e avorio
-        let vivo = ((sat / f32::max(n, 1.) - 0.02) / 0.16).clamp(0., 1.);
-        let (ta, tb) = (tinta(a), if liscio[b] > liscio[a] * 0.12 { tinta(b) } else { (tinta(a) + 0.07).fract() });
+        // in bianco e nero restano argento e avorio; conta il decimo più acceso, non la media: molte copertine sono quasi tutte nere
+        vivi.sort_unstable_by(|a, b| b.total_cmp(a));
+        let decimo = vivi.len().div_ceil(10).max(1);
+        let vivo = ((vivi.iter().take(decimo).sum::<f32>() / decimo as f32 - 0.06) / 0.16).clamp(0., 1.);
+        let (ta, tb) = (tinta(a), if liscio[b] > liscio[a] * 0.12 { tinta(b) } else { (tinta(a) + 0.03).fract() });
         let luce = |t: f32| lum(rgb(t, 1., 1.));
         let (scura, chiara) = if luce(ta) <= luce(tb) { (ta, tb) } else { (tb, ta) };
         let mut d = chiara - scura;
@@ -118,6 +131,8 @@ impl Tema {
         }
     }
 }
+
+fn c_sta(t: &Tema) -> bool { t.tinte.iter().chain([&t.fondo, &t.pieno, &t.accento, &t.testo, &t.tenue]).flatten().all(|v| (0. ..=1.).contains(v)) }
 
 fn lum(c: Rgb) -> f32 { c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 }
 
@@ -170,10 +185,25 @@ mod prove {
         let (t, s, v) = hsv(rgb(0.4, 0.6, 0.8));
         assert!((t - 0.4).abs() < 1e-3 && (s - 0.6).abs() < 1e-3 && (v - 0.8).abs() < 1e-3);
     }
+    /// Il 24/12 nove copertine della classifica su 21 uscivano grigie: scure, con pochi colori vivi.
+    #[test]
+    fn una_copertina_scura_tiene_i_suoi_colori() {
+        let px: Vec<u8> = (0..640 * 640).flat_map(|i| if i % 640 < 58 { [210, 30, 40, 255] } else { [12, 11, 12, 255] }).collect();
+        let t = Tema::da_pixel(&px).tinte[2];
+        assert!(t[0] > t[1] + 0.3, "rosso spento: {t:?}");
+        // un album di un colore solo resta di quel colore, senza virare all'arancione
+        let t = Tema::da_pixel(&tinta_unita([200, 10, 12])).accento;
+        assert!(t[0] - t[1] > 0.3 && t[1] - t[2] < 0.15, "rosso virato: {t:?}");
+        let bn: Vec<u8> = (0..640 * 640).flat_map(|i| if i % 640 < 58 { [250, 250, 250, 255] } else { [12, 12, 13, 255] }).collect();
+        let t = Tema::da_pixel(&bn).tinte[2];
+        assert!((t[0] - t[2]).abs() < 0.05, "il bianco e nero resta argento: {t:?}");
+    }
     #[test]
     fn passaggio_tra_due_temi() {
         assert_eq!(FISSI[0].verso(&FISSI[2], 1.).fondo, FISSI[2].fondo);
         assert_eq!(Tema::numero(5, None), FISSI[0]);
         assert_eq!(NOMI.len(), FISSI.len() + 1);
+        assert_eq!(Tema::leggi(&FISSI[3].scrivi()), Some(FISSI[3]));
+        assert_eq!(Tema::leggi(&serde_json::json!([[1, 2, 3]])), None);
     }
 }

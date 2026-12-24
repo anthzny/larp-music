@@ -72,3 +72,9 @@ node prova/novita.mjs /tmp/larp suono    # then: vista
 Code under [MIT](LICENSE). The bundled fonts keep [their own licenses](font/LICENSES.txt).
 
 Unofficial project, not affiliated with or endorsed by Apple. Apple Music is a trademark of Apple Inc.
+
+---
+
+Developed by [anthzny](https://github.com/anthzny) <3
+
+If it made you smile, [leave a star](https://github.com/anthzny/larp-music).

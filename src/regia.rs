@@ -3,11 +3,11 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 pub const MODI: [&str; 7] = ["ascii", "tunnel", "vinile", "ologramma", "globo", "elica", "città"];
-pub const COMANDI: [&str; 36] = ["galassia", "impostazioni", "scatola nera", "vetrina", "cartolina", "nastro ", "loop ", "loop via", "autodistruzione ", "autodistruzione brano", "autodistruzione annulla", "tema brace", "tema viola", "tema matrix", "tema ghiaccio", "tema sangue", "tema copertina", "muto", "testi", "intercetta", "cerca ", "tasti", "modo ascii", "modo tunnel", "modo vinile", "modo ologramma", "modo globo", "modo elica", "modo città", "volume ", "salto ", "quiete", "overdrive", "riposo", "dossier", "aiuto"];
+pub const COMANDI: [&str; 37] = ["galassia", "impostazioni", "scatola nera", "vetrina", "cartolina", "nastro ", "loop ", "loop via", "autodistruzione ", "autodistruzione brano", "autodistruzione annulla", "tema brace", "tema viola", "tema matrix", "tema ghiaccio", "tema sangue", "tema copertina", "muto", "testi", "intercetta", "cerca ", "tasti", "modo ascii", "modo tunnel", "modo vinile", "modo ologramma", "modo globo", "modo elica", "modo città", "volume ", "salto ", "quiete", "overdrive", "riposo", "dossier", "stella", "aiuto"];
 const KONAMI: [&str; 10] = ["su", "su", "giu", "giu", "sinistra", "destra", "sinistra", "destra", "b", "a"];
 
 #[derive(Debug, PartialEq)]
-pub enum Comando { Modo(usize), Volume(f32), Salto(f64), Quiete, Overdrive, Riposo, Dossier, Aiuto, Tasti, Muto, Testi, Intercetta, Cerca(String), Galassia, Impostazioni, Scatola, Vetrina, Cartolina, Nastro(f32), Loop(Option<(f64, f64)>), Bomba(Innesco), Tema(usize) }
+pub enum Comando { Modo(usize), Volume(f32), Salto(f64), Quiete, Overdrive, Riposo, Dossier, Stella, Aiuto, Tasti, Muto, Testi, Intercetta, Cerca(String), Galassia, Impostazioni, Scatola, Vetrina, Cartolina, Nastro(f32), Loop(Option<(f64, f64)>), Bomba(Innesco), Tema(usize) }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Innesco { Tra(f64), Brano, Mai } // minuti
@@ -43,7 +43,7 @@ pub fn parse(s: &str) -> Option<Comando> {
         ["tasti"] => Some(Comando::Tasti),
         ["quiete"] => Some(Comando::Quiete), ["overdrive"] => Some(Comando::Overdrive),
         ["riposo"] => Some(Comando::Riposo), ["dossier"] => Some(Comando::Dossier),
-        ["aiuto"] => Some(Comando::Aiuto), _ => None,
+        ["stella"] => Some(Comando::Stella), ["aiuto"] => Some(Comando::Aiuto), _ => None,
     }
 }
 
