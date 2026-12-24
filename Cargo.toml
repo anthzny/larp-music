@@ -1,0 +1,22 @@
+[package]
+name = "larp-music"
+version = "2.0.0"
+edition = "2024"
+description = "Apple Music for Linux as a native Rust window, with your library as a 3D galaxy"
+license = "MIT"
+repository = "https://github.com/anthzny/larp-music"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "system_fonts"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ureq = "3"
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+libc = "0.2"
+
+[profile.release]
+lto = false
+incremental = true
+strip = true
+panic = "abort"

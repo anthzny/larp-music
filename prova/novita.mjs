@@ -1,0 +1,122 @@
+// Prova le novità con mouse e tastiera veri su uno schermo finto. Senza account: anteprime da 90 secondi.
+// uso: node prova/novita.mjs <cartella> [suono|vista]   (senza gruppo li fa uno dopo l'altro: insieme scaldano troppo il PC)
+import { spawn, execFileSync, execSync } from 'node:child_process';
+import { mkdirSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { connect } from 'node:net';
+const [radice, gruppo] = process.argv.slice(2);
+if (!gruppo) {
+  const esiti = []; for (const g of ['suono', 'vista']) esiti.push(await new Promise(r => spawn('node', [process.argv[1], radice, g], { stdio: 'inherit' }).on('exit', r)));
+  process.exit(esiti.some(Boolean) ? 1 : 0);
+}
+const out = `${radice}/${gruppo}`, data = out + '/dati', sock = out + '/s.sock', sleep = ms => new Promise(r => setTimeout(r, ms));
+rmSync(data, { recursive: true, force: true }); rmSync(out + '/cartoline', { recursive: true, force: true }); mkdirSync(out, { recursive: true });
+let bad = 0; const check = (n, ok, x = '') => { if (!ok) bad++; console.log(ok ? 'ok  ' : 'NO  ', `${gruppo}: ${n}`, x ?? ''); };
+const cmd = c => new Promise(r => { let b = ''; const s = connect(sock, () => s.write(c + '\n')); s.on('data', d => b += d).on('end', () => r(b.trim())).on('error', () => r('')); });
+const st = async (c = 'stato') => { try { return JSON.parse(await cmd(c)); } catch { return {}; } };
+const until = async (f, ms = 8000) => { const e = performance.now() + ms; let s; do { s = await st(); if (f(s)) return s; await sleep(40); } while (performance.now() < e); return null; };
+const foto = n => cmd(`foto:${out}/${n}.png`), quasi = (a, b, d) => Math.abs(a - b) <= d;
+let schermo;
+const x = (...a) => execFileSync('xdotool', a.map(String), { env: { ...process.env, DISPLAY: schermo[0], XAUTHORITY: schermo[1] } });
+const clic = async (a, b, n = 1) => { x('mousemove', a, b); await sleep(120); x('click', n); await sleep(160); };
+async function run(fn, chiudi = true) {
+  const env = { ...process.env, LARP_DATA: data, LARP_SOCK: sock, LARP_PROVA: '1', LARP_MPRIS: 'larp_nov_' + gruppo, LARP_CHROME: '--mute-audio', LARP_FOTO: out + '/cartoline' };
+  delete env.WAYLAND_DISPLAY; rmSync(out + '/schermo', { force: true });
+  const p = spawn('xvfb-run', ['-a', '-s', '-screen 0 1400x900x24', 'sh', '-c', `echo "$DISPLAY $XAUTHORITY" > "${out}/schermo"; exec ./target/release/larp-music`], { stdio: 'inherit', env });
+  const fine = new Promise(r => p.on('exit', r));
+  while (!existsSync(sock) || !existsSync(out + '/schermo')) await sleep(20);
+  schermo = readFileSync(out + '/schermo', 'utf8').trim().split(' ');
+  await until(s => s.pronto && s.righe > 20, 15000);
+  if ((await st()).quiete) await cmd('comando:quiete');
+  try { await fn(fine); } finally { if (chiudi) await cmd('chiudi'); }
+  check('uscita pulita', await Promise.race([fine, sleep(9000).then(() => 'bloccata')]) === 0 && !execSync(`pgrep -f -- "user-data-di[r]=${data}/chrome" || true`).toString());
+}
+const suona = async q => { await cmd('cerca:' + q); await until(s => s.percorso === '~/cerca' && s.righe > 5); await cmd('tasto:invio'); return until(s => s.suona && s.pos > 1 && s.copertina && s.info.length, 12000); };
+
+if (gruppo === 'suono') await run(async fine => {
+  let s = await suona('daft punk'); check('suona', s, s?.brano);
+  // nastro
+  await cmd('comando:nastro 0,8'); s = await until(s => quasi(s.passo, .8, .001), 2000); check('nastro: arriva all’elemento audio, intonazione libera', s && !s.tono, s?.passo);
+  await sleep(300); let a = await st(), t = performance.now(); await sleep(4000); let b = await st(); const v = (b.ora - a.ora) / ((performance.now() - t) / 1000);
+  check('nastro: la canzone scorre davvero a 0,8', quasi(v, .8, .1), v.toFixed(2)); await foto('nastro');
+  await cmd('tasto:>'); check('nastro: > accelera', quasi((await st()).vel, .85, .001)); await cmd('tasto:<'); await cmd('tasto:0'); check('nastro: 0 rimette normale', await until(s => s.vel === 1 && s.passo === 1, 1500));
+  await cmd('comando:nastro 1,2'); let n = (await st()).brano; await cmd('tasto:n');
+  s = await until(s => s.brano !== n && s.suona && s.pos > 1); check('nastro: resta sul brano dopo', s && quasi(s.passo, 1.2, .001) && !s.tono, s?.passo);
+  // freno
+  await cmd('tasto:spazio'); s = await st(); check('freno: la pausa si vede subito', !s.suona && s.frena, s.giri);
+  const giri = []; t = performance.now(); while ((s = await st()).frena && performance.now() - t < 4000) { giri.push(s.giri); await sleep(40); }
+  const ms = performance.now() - t; check('freno: rallenta fino a fermarsi', giri.length > 5 && giri.every((g, i) => !i || g <= giri[i - 1] + .001) && giri.at(-1) < .4 && ms > 600 && ms < 1500, `${ms.toFixed(0)} ms, ${giri.map(g => g.toFixed(1)).join(' ')}`);
+  s = await st(); await sleep(900); check('freno: poi è fermo', (await st()).pos === s.pos && !(await st()).suona);
+  await cmd('tasto:spazio'); s = await until(s => s.suona && s.giri > .05 && s.giri < 1, 2500); check('play: riparte prendendo giri', s, s?.giri);
+  check('play: arriva a velocità piena', await until(s => quasi(s.giri, 1.2, .001) && quasi(s.passo, 1.2, .001), 2500));
+  a = await st(); await cmd('tasto:spazio'); await sleep(350); const meta = await st(); await cmd('tasto:spazio'); await sleep(60); const dopo = await st(); await sleep(1200); b = await st();
+  check('play in frenata: riprende subito', meta.frena && dopo.suona && !dopo.frena && b.suona && quasi(b.giri, 1.2, .01) && b.ora - a.ora > .9, `${meta.giri.toFixed(2)} → ${dopo.giri.toFixed(2)} → ${b.giri.toFixed(2)}`);
+  for (let i = 0; i < 7; i++) { await cmd('tasto:spazio'); await sleep(90); } await sleep(1800); s = await st(); await sleep(700); check('raffica di 7 play e pausa: finisce in pausa', !s.suona && (await st()).pos === s.pos);
+  await cmd('tasto:spazio'); check('e riparte', await until(s => s.suona && quasi(s.giri, 1.2, .01), 3000)); await cmd('tasto:0');
+  // loop
+  await cmd('comando:loop 0:30 0:32'); await cmd('comando:salto 0:29'); await until(s => s.ora > 28.5 && s.ora < 31, 2500);
+  let torna = 0, prima = 0, max = 0; for (t = performance.now(); performance.now() - t < 6500;) { s = await st(); if (s.ora < prima - 1) torna++; prima = s.ora; max = Math.max(max, s.ora); await sleep(50); }
+  check('loop: ripete il pezzo', torna >= 2 && max < 33, `${torna} giri, massimo ${max.toFixed(1)}`); await foto('loop');
+  await cmd('tasto:o'); check('loop: o lo toglie', (await until(s => !s.pezzo, 800)));
+  await cmd('tasto:o'); check('loop: o segna l’inizio', (await st()).inizio_pezzo != null); await sleep(1300); await cmd('tasto:o'); s = await until(s => s.pezzo, 800); check('loop: o segna la fine', s && s.pezzo[1] - s.pezzo[0] > .9, s?.pezzo.map(v => v.toFixed(1)));
+  await cmd('tasto:o'); x('mousemove', 120, 600, 'mousedown', 3); for (let i = 0; i < 8; i++) { x('mousemove', 120 + i * 14, 600); await sleep(40); } x('mouseup', 3); s = await until(s => s.pezzo, 1500);
+  check('loop: tasto destro trascinato sulla barra', s && quasi(s.pezzo[0], (120 - 28) / 397 * s.dur, 1) && quasi(s.pezzo[1], (218 - 28) / 397 * s.dur, 1), s?.pezzo.map(v => v.toFixed(1)));
+  await cmd('tasto:n'); check('loop: sparisce al cambio brano', await until(s => s.suona && !s.pezzo && s.pos > .5));
+  // mano sul disco
+  await cmd('comando:modo vinile'); await cmd('tasto:f'); await sleep(700); const c = [590, 380], g = (k, r = 230) => [Math.round(c[0] + r * Math.cos(k)), Math.round(c[1] + r * Math.sin(k))];
+  x('mousemove', ...g(-1.2)); await sleep(150); x('mousedown', 1); for (let i = 0; i < 4; i++) { x('mousemove', ...g(-1.2 + i * .012)); await sleep(50); } await sleep(900);
+  a = await st(); await sleep(700); b = await st(); check('mano: il disco tenuto fermo ferma la musica', a.giri < .1 && b.passo === 0 && b.ora - a.ora < .15 && b.suona, `giri ${a.giri}, elemento audio ${b.passo}, avanzata ${(b.ora - a.ora).toFixed(2)}`); await foto('mano');
+  const sv = []; for (let i = 0; i < 26; i++) { x('mousemove', ...g(-1.16 + i * .035)); await sleep(20); if (i > 10) sv.push((await st()).giri); } check('mano: trascinandolo la musica va con la mano', sv.some(v => v > .3 && v !== 1) && !sv.includes(1), sv.map(v => v.toFixed(1)).join(' '));
+  x('mouseup', 1); check('mano: lasciato torna alla sua velocità', await until(s => s.giri === 1 && s.passo === 1 && s.suona, 2500)); await cmd('tasto:f');
+  // autodistruzione
+  s = await st('comando:autodistruzione 25'); check('autodistruzione: conto', quasi(s.manca, 1500, 3), s.manca); await foto('conto'); check('autodistruzione: annulla', (await st('comando:autodistruzione annulla')).manca == null);
+  await cmd('tasto:z'); check('autodistruzione: tasto z', quasi((await st()).manca, 900, 2)); await cmd('bomba:8'); await sleep(200); await foto('conto-grande'); check('autodistruzione: z salva all’ultimo', (await st('tasto:z')).manca == null);
+  await cmd('bomba:1.5'); await sleep(2300); s = await st(); check('autodistruzione: il nastro frena', !s.suona && s.giri < .9, s.giri);
+  t = performance.now(); check('autodistruzione: si spegne da sola', await Promise.race([fine.then(() => true), sleep(6000)]), `${(performance.now() - t).toFixed(0)} ms`);
+}, false);
+
+if (gruppo === 'vista') {
+  let salvate;
+  await run(async () => {
+    let s = await suona('daft punk'); check('suona', s, s?.brano);
+    // galassia: pulsante, mouse, rotta
+    await clic(53, 22); s = await until(s => s.dove === 'Galassia', 1500); check('galassia: pulsante', s && s.stelle >= 100 && s.artisti > 20, `${s?.stelle} stelle, ${s?.artisti} artisti`); await sleep(1700); await foto('galassia');
+    const vol = s.vol; await cmd('guarda:0.5 0.9 1.7'); await sleep(500); s = await st();
+    x('mousemove', 640, 200, 'mousedown', 1); for (let i = 1; i < 9; i++) { x('mousemove', 640 + i * 15, 200 + i * 4); await sleep(25); } x('mouseup', 1); let b = await st(); check('galassia: trascinando gira', b.vista[0] - s.vista[0] > .3 && b.vista[1] > s.vista[1], (b.vista[0] - s.vista[0]).toFixed(2));
+    for (let i = 0; i < 5; i++) { x('click', 4); await sleep(50); } await sleep(900); s = await st(); check('galassia: la rotella avvicina e non tocca il volume', s.vista[2] < b.vista[2] - .1 && s.vol === vol, s.vista[2].toFixed(2));
+    await cmd('comando:quiete'); await cmd('guarda:0.5 1.2 1.95'); await sleep(500); s = await st(); // ferma: così le stelle non scappano dal mouse
+    const m = s.mappa.find(([a, b, n], i) => a > 380 && a < 1100 && b > 110 && b < 480 && n !== s.brano && s.mappa.every(([c, d], j) => i === j || Math.hypot(a - c, b - d) > 26));
+    x('mousemove', Math.round(m[0]), Math.round(m[1])); s = await until(s => s.sopra != null, 1500); check('galassia: passando sopra si legge il titolo', s, m[2]); await sleep(150); await foto('sopra');
+    x('click', 1); s = await until(s => s.suona && s.brano === m[2] && s.pos > .3, 9000); check('galassia: il clic suona quella stella', s, s?.brano); check('galassia: la rotta è in coda', s?.rotta === 40, s?.rotta); await cmd('comando:quiete'); await sleep(1800); await foto('rotta');
+    const n = (await st()).seconda; await cmd('tasto:n'); check('galassia: poi suona la stella vicina', await until(s => s.brano === n && s.suona, 8000), n);
+    check('galassia: esc esce', (await st('tasto:esc')).dove === 'Elenco'); check('galassia: comando', (await st('comando:galassia')).dove === 'Galassia'); await cmd('tasto:u');
+    // impostazioni
+    await clic(311, 22); s = await until(s => s.dove === 'Impostazioni', 1500); check('impostazioni: pulsante', s); const com = JSON.stringify([s.prefs, s.modo, s.vera, s.quiete]);
+    await clic(860, 145); s = await until(s => s.tema === 'matrix' && s.colore[1] > .9, 2000); check('impostazioni: tema dal vivo', s, s?.colore.map(v => v.toFixed(2)) ?? JSON.stringify([(await st()).tema, (await st()).dove, (await st()).colore])); await foto('impostazioni');
+    x('mousemove', 943, 294, 'mousedown', 1); x('mousemove', 700, 294); await sleep(120); x('mouseup', 1); await sleep(100); check('impostazioni: cursore', (await st()).prefs.pioggia < .3, (await st()).prefs.pioggia);
+    const voci = [[1, 'modo'], [2, 'vera'], [4, 'faville'], [5, 'testi'], [6, 'fps60'], [7, 'vel'], [8, 'freno'], [9, 'riposo'], [10, 'scatola'], [12, 'quiete']], leggi = (s, k) => k in s.prefs ? s.prefs[k] : s[k], ferme = [];
+    for (const [i, k] of voci) { s = await st('voce:' + i); const d = leggi(s, k), e = leggi(await st('tasto:destra'), k); if (d === e) ferme.push(k); } check('impostazioni: ogni voce cambia con le frecce', !ferme.length, ferme.join(' '));
+    s = await until(s => quasi(s.passo, s.vel, .001) && s.vel > 1, 1500); check('impostazioni: il nastro si sente subito', s, s?.passo); await foto('impostazioni-cambiate');
+    await clic(505, 726); s = await st(); check('impostazioni: rimetti com’era', JSON.stringify([s.prefs, s.modo, s.vera, s.quiete]) === com); await sleep(700); await cmd('tasto:esc');
+    // vetrina
+    await cmd('comando:tema sangue'); await cmd('comando:modo elica'); await sleep(700); const diverso = (a, b) => a === b ? '' : JSON.parse(a).map((v, i) => [v, JSON.parse(b)[i]].map(v => JSON.stringify(v))).filter(([a, b]) => a !== b).join(' invece di '), chi = s => JSON.stringify([s.prefs, s.modo, s.vera, s.largo, s.dove, s.vista, s.vel, s.pezzo, s.vol, s.colore]); let prima = chi(await st());
+    await clic(226, 22); s = await st(); check('vetrina: pulsante', s.vetrina); await sleep(700); await foto('vetrina-1'); await cmd('avanti:20'); await sleep(900); await foto('vetrina-2'); await cmd('avanti:16'); await sleep(900); s = await st(); await foto('vetrina-3');
+    x('search', '--name', '^larp-music$', 'windowfocus'); await sleep(150); x('key', 'f'); await sleep(900); s = await st(); check('vetrina: un tasto la ferma e non fa altro', !s.vetrina && chi(s) === prima, diverso(chi(s), prima));
+    await cmd('comando:vetrina'); check('vetrina: comando', (await st()).vetrina); await cmd('avanti:40'); await sleep(1900); s = await st(); check('vetrina: finisce da sola e tutto è com’era', !s.vetrina && chi(s) === prima);
+    // cartolina
+    const p = await cmd('cartolina'), q = await cmd('cartolina'); check('cartolina: salvata, e la seconda non copre la prima', existsSync(p) && existsSync(q) && p !== q && readdirSync(out + '/cartoline').length === 2, p.split('/').pop());
+    const png = readFileSync(p); check('cartolina: immagine intera', png.readUInt32BE(16) === 1180 && png.readUInt32BE(20) === 760 && png.length > 1e5, `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`); check('dopo la cartolina la finestra è quella di prima', chi(await st()) === prima);
+    // scatola nera
+    await clic(141, 22); s = await until(s => s.dove === 'Scatola', 1500); check('scatola nera: pulsante, conta ascolti veri', s && s.ascoltato > 10 && s.ascoltato < 120, s?.ascoltato); await foto('scatola');
+    await cmd('tasto:spazio'); await sleep(1500); const file = data + '/scatola-nera.jsonl', r = readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse); check('scatola nera: righe sul disco', r.length >= 3 && r.every(r => r.nome && r.s >= 1), `${r.length} righe`);
+    s = await st(); await sleep(1200); check('scatola nera: in pausa non conta', (await st()).ascoltato === s.ascoltato);
+    await clic(670, 726); check('scatola nera: un clic solo non cancella', existsSync(file)); await clic(670, 726); s = await st(); check('scatola nera: due clic cancellano tutto', !existsSync(file) && s.ascoltato === 0, s.ascoltato);
+    await clic(520, 726); await cmd('tasto:spazio'); await sleep(2500); s = await st(); check('scatola nera: spenta non conta', !s.prefs.scatola && s.suona && s.ascoltato === 0 && !existsSync(file)); await cmd('tasto:esc');
+    await cmd('comando:tema ghiaccio'); await cmd('comando:nastro 0,9'); await until(s => quasi(s.passo, .9, .001), 1500); salvate = JSON.stringify((await st()).prefs);
+  });
+  await run(async () => {
+    let s = await st(); check('riavvio: scelte ricordate', JSON.stringify(s.prefs) === salvate && s.modo === 'elica' && s.colore[2] > .9, s.tema);
+    await cmd('tasto:spazio'); s = await until(s => s.suona && s.pos > 0 && quasi(s.passo, .9, .001), 9000); check('riavvio: il nastro vale da subito', s, s?.passo);
+    s = await st('tasto:u'); check('riavvio: ritrova la costellazione', s.rotta >= 35, s.rotta); await sleep(1700); await foto('riavvio');
+  });
+}
+process.exit(bad ? 1 : 0);
