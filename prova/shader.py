@@ -29,14 +29,17 @@ attrs = lambda *a: (integer * len(a))(*a)
 display = platform(0x31DD, None, None)
 assert display and initialize(display, None, None), "EGL surfaceless non disponibile"
 root = Path(__file__).resolve().parent.parent
-vertex = re.search(r'let vs = "(.*?)";', (root / "src/gfx.rs").read_text()).group(1)
+vertex = re.search(r'PIENO: &str = "(.*?)";', (root / "src/gfx.rs").read_text()).group(1)
 fragment = (root / "src/scena.glsl").read_text()
 cloud = (root / "src/nuvola.glsl").read_text()
 stars = (root / "src/stelle.glsl").read_text()
 light = re.search(r'LUCE: &str = "(.*?)";', (root / "src/gfx.rs").read_text(), re.S).group(1)
 point = re.search(r'PUNTO: &str = "(.*?)";', (root / "src/gfx.rs").read_text(), re.S).group(1)
+glass = (root / "src/vetro.rs").read_text()
+common, slab, letters = ((root / f"src/{n}.glsl").read_text() for n in ("vetro", "lastra", "lettere"))
+ink, stamp = (re.search(n + r': &str = "(.*?)";', glass, re.S).group(1) for n in ("INCHIOSTRO", "CALCO"))
 try:
-    for embedded, vertex, fragment in [(e, *p) for e in (False, True) for p in ((vertex, fragment), (cloud, point), (stars, light))]:
+    for embedded, vertex, fragment in [(e, *p) for e in (False, True) for p in ((vertex, fragment), (cloud, point), (stars, light), (vertex, common + slab), (vertex, common + letters), (ink, stamp))]:
         assert api(0x30A0 if embedded else 0x30A2)
         config, count = ptr(), integer()
         assert choose(display, attrs(0x3033, 1, 0x3040, 0x40 if embedded else 8, 0x3038), c.byref(config), 1, c.byref(count)) and count.value

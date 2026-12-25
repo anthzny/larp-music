@@ -17,6 +17,14 @@ fn durata(s: f64) -> String {
     }
 }
 
+/// Quanto pesa una riga: filo sfumato, oppure capsula piena dentro una capsula vuota.
+fn riga_piena(p: &egui::Painter, vetro: bool, da: Pos2, w: f32, k: f32, colori: &[Color32]) {
+    if !vetro { return sfuma(p, Rect::from_min_size(da, vec2(w * k, 2.)), colori); }
+    let b = |w: f32| Rect::from_min_size(da, vec2(w, 4.));
+    p.rect_filled(b(w), 2, lastre::bianco(0.14));
+    p.rect_filled(b((w * k).max(4.)), 2, lastre::bianco(0.88));
+}
+
 impl App {
     pub(super) fn segui_ascolto(&mut self) {
         let suona = self.playing && self.ready;
@@ -74,7 +82,21 @@ impl App {
         let o = pos2(r.left() + lato / 2., y0 + lato / 2.);
         let (dentro, fuori) = (lato * 0.17, lato * 0.41);
         let max = c.ore.iter().copied().fold(1., f64::max);
-        for i in 0..96 {
+        let vetro = self.vetro();
+        if vetro { // una capsula per ora, piena quanto si è ascoltato
+            let capsula = |a: Vec2, fine: f32, col: Color32| {
+                // un contorno solo: le parti trasparenti non si sommano
+                let giro = |c: f32, da: f32| (0..=8).map(move |i| o + a * c + Vec2::angled(a.angle() + da + std::f32::consts::PI * i as f32 / 8.) * lato * 0.015);
+                let bordo = giro(fine, -std::f32::consts::FRAC_PI_2).chain(giro(dentro, std::f32::consts::FRAC_PI_2)).collect();
+                p.add(egui::Shape::convex_polygon(bordo, col, egui::Stroke::NONE));
+            };
+            for h in 0..24 {
+                let (a, v) = (Vec2::angled((h as f32 + 0.5) / 24. * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2), (c.ore[h] / max) as f32);
+                capsula(a, fuori, lastre::bianco(0.13));
+                if v > 0. { capsula(a, dentro + (fuori - dentro) * v.max(0.04), rampa(0.35 + 0.65 * v).lerp_to_gamma(fg(), 0.55)); }
+            }
+        }
+        for i in if vetro { 0..0 } else { 0..96 } {
             let ora = i / 4;
             let v = (c.ore[ora] / max) as f32;
             let a = (i as f32 + 0.5) / 96. * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
@@ -103,7 +125,8 @@ impl App {
             for (i, (_, s)) in c.giorni.iter().enumerate() {
                 let h = ((s / max) as f32 * gr.height()).max(1.5);
                 let b = Rect::from_min_max(pos2(gr.left() + w * i as f32, gr.bottom() - h), pos2(gr.left() + w * (i as f32 + 0.7), gr.bottom()));
-                p.rect_filled(b, 0, if *s > 0. { rampa((s / max) as f32) } else { fg().gamma_multiply(0.18) });
+                let col = if vetro { lastre::bianco(if *s > 0. { 0.92 } else { 0.22 }) } else if *s > 0. { rampa((s / max) as f32) } else { fg().gamma_multiply(0.18) };
+                p.rect_filled(b, if vetro { (b.width().min(b.height()) / 2.).min(7.) as u8 } else { 0 }, col);
             }
             if let (Some(a), Some(b)) = (c.giorni.first(), c.giorni.last()) {
                 p.text(gr.left_bottom() + vec2(0., 4.), Align2::LEFT_TOP, &a.0, font("mono", 11.), dim());
@@ -124,8 +147,7 @@ impl App {
             if !sub.is_empty() { line(ui, pos2(nr.right() + 8., y + gap * 0.42), Align2::LEFT_CENTER, sub, font("testo", 13.), dim(), (w - nr.width() - 92.).max(1.)); }
             p.text(pos2(x + w, y + gap * 0.42), Align2::RIGHT_CENTER, v, font("mono", 12.), dim());
             let k = (s / max.max(1.)) as f32;
-            let b = Rect::from_min_size(pos2(x, y + gap - 5.), vec2(w * k, 2.));
-            sfuma(p, b, &[pieno(), rampa(k * 0.5), rampa(k)]);
+            riga_piena(p, vetro, pos2(x, y + gap - 5.), w, k, &[pieno(), rampa(k * 0.5), rampa(k)]);
             y += gap;
         };
         for v in &c.top { barra(&v.nome, &v.artista, v.secondi, c.top[0].secondi, Some(v.ascolti)); }
@@ -137,7 +159,7 @@ impl App {
                 line(ui, pos2(x, y + gap * 0.42), Align2::LEFT_CENTER, nome, font("testo", 15.5), fg(), w * 0.7);
                 p.text(pos2(x + w, y + gap * 0.42), Align2::RIGHT_CENTER, tempo(s), font("mono", 12.), dim());
                 let k = (s / max.max(1.)) as f32;
-                sfuma(p, Rect::from_min_size(pos2(x, y + gap - 5.), vec2(w * k, 2.)), &[pieno(), rampa(k)]);
+                riga_piena(p, vetro, pos2(x, y + gap - 5.), w, k, &[pieno(), rampa(k)]);
                 y += gap;
             };
             for (n, s) in &c.top_artisti { barra(n, *s); }

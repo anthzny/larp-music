@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 pub const MODI: [&str; 7] = ["ascii", "tunnel", "vinyl", "hologram", "globe", "helix", "city"];
-pub const COMANDI: [&str; 38] = ["share", "galaxy", "settings", "black box", "showcase", "postcard", "tape ", "loop ", "loop off", "self-destruct ", "self-destruct song", "self-destruct cancel", "theme ember", "theme violet", "theme matrix", "theme ice", "theme blood", "theme cover", "mute", "lyrics", "intercept", "search ", "keys", "mode ascii", "mode tunnel", "mode vinyl", "mode hologram", "mode globe", "mode helix", "mode city", "volume ", "jump ", "calm", "overdrive", "idle", "dossier", "star", "help"];
+pub const COMANDI: [&str; 39] = ["share", "galaxy", "settings", "black box", "showcase", "postcard", "tape ", "loop ", "loop off", "self-destruct ", "self-destruct song", "self-destruct cancel", "theme ember", "theme violet", "theme matrix", "theme ice", "theme blood", "theme cover", "theme glass", "mute", "lyrics", "intercept", "search ", "keys", "mode ascii", "mode tunnel", "mode vinyl", "mode hologram", "mode globe", "mode helix", "mode city", "volume ", "jump ", "calm", "overdrive", "idle", "dossier", "star", "help"];
 const KONAMI: [&str; 10] = ["su", "su", "giu", "giu", "sinistra", "destra", "sinistra", "destra", "b", "a"];
 
 #[derive(Debug, PartialEq)]

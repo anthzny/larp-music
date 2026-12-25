@@ -9,6 +9,7 @@ mod regia;
 mod scatola;
 mod tema;
 mod testi;
+mod vetro;
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};

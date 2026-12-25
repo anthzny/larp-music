@@ -79,6 +79,33 @@ pub fn leggi(ttml: &str) -> Vec<Verso> {
     v
 }
 
+/// Tra due versi lontani (e prima del primo) tre puntini si accendono uno per volta, come il conto alla rovescia.
+pub const PUNTINI: &str = "•••";
+pub fn con_pause(v: &[Verso]) -> Vec<Verso> {
+    let mut out: Vec<Verso> = Vec::with_capacity(v.len() + 8);
+    let mut fine: f64 = 0.;
+    for x in v {
+        if x.da - fine > if out.is_empty() { 3. } else { 6. } {
+            let (da, a) = (if out.is_empty() { 0. } else { fine + 0.4 }, x.da - 0.35);
+            let u = (a - da) / 3.;
+            out.push(Verso { da, a, testo: PUNTINI.into(), parole: (0..3).map(|i| Parola { da: da + u * f64::from(i), a: da + u * f64::from(i + 1), testo: "•".into() }).collect() });
+        }
+        fine = fine.max(x.a).max(x.da); // nei duetti un verso può finire dopo quello che lo segue
+        out.push(x.clone());
+    }
+    out
+}
+
+/// Con le animazioni ridotte la parola si accende tutta insieme quando comincia.
+pub fn a_scatti(v: &Verso, t: f64) -> f64 {
+    v.parole.iter().rev().find(|w| w.da <= t).map_or(t, |w| w.a.max(t))
+}
+
+/// Quando comincia la prossima parola o il prossimo verso.
+pub fn prossimo(v: &[Verso], t: f64) -> Option<f64> {
+    v.iter().flat_map(|v| std::iter::once(v.da).chain(v.parole.iter().map(|w| w.da))).filter(|x| *x > t).min_by(f64::total_cmp)
+}
+
 /// L'ultimo verso già iniziato.
 pub fn attuale(v: &[Verso], t: f64) -> Option<usize> {
     v.partition_point(|x| x.da <= t).checked_sub(1)
@@ -87,6 +114,25 @@ pub fn attuale(v: &[Verso], t: f64) -> Option<usize> {
 #[cfg(test)]
 mod prove {
     use super::*;
+    #[test]
+    fn le_pause_diventano_puntini() {
+        let v = |da: f64, a: f64| Verso { da, a, testo: "riga".into(), parole: vec![] };
+        let r = con_pause(&[v(12., 14.), v(15., 18.), v(30., 33.)]);
+        assert_eq!(r.iter().map(|v| v.testo.as_str()).collect::<Vec<_>>(), [PUNTINI, "riga", "riga", PUNTINI, "riga"]);
+        assert_eq!((r[0].da, r[3].da), (0., 18.4));
+        assert!(r.windows(2).all(|w| w[0].da < w[1].da && w[0].a <= w[1].da), "in ordine e senza sovrapporsi");
+        assert!(r[3].parole.windows(2).all(|w| (w[0].a - w[1].da).abs() < 1e-9) && r[3].parole.len() == 3);
+        assert_eq!(con_pause(&[v(1., 2.)]).len(), 1);
+        assert_eq!(con_pause(&[v(1., 30.), v(12., 14.), v(29., 33.)]).len(), 3, "nessuna pausa mentre la prima voce canta ancora");
+        assert!(con_pause(&[]).is_empty());
+    }
+    #[test]
+    fn a_scatti_la_parola_si_accende_intera() {
+        let p = |da: f64, a: f64| Parola { da, a, testo: "la ".into() };
+        let v = [Verso { da: 1., a: 4., testo: "la la".into(), parole: vec![p(1., 2.), p(2.5, 4.)] }, Verso { da: 6., a: 7., testo: "fine".into(), parole: vec![] }];
+        assert_eq!([0.5, 1.1, 2.2, 2.6, 5.].map(|t| a_scatti(&v[0], t)), [0.5, 2., 2.2, 4., 5.]);
+        assert_eq!([0., 1., 2.6, 6.].map(|t| prossimo(&v, t)), [Some(1.), Some(2.5), Some(6.), None]);
+    }
     #[test]
     fn legge_i_versi_a_tempo() {
         let x = r#"<tt><body><div><p begin="12.5" end="14.0" itunes:key="L1"><span begin="12.5" end="13">riga</span> <span>uno &amp; mezzo</span></p>

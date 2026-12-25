@@ -6,7 +6,7 @@ const BAYER: [[f32; 4]; 4] = [[0., 8., 2., 10.], [12., 4., 14., 6.], [3., 11., 1
 const LATO: usize = 640; // la copertina arriva sempre così
 
 /// Quadratini che si sfaldano verso il basso. Con i pixel dell'album mostra la copertina vera.
-fn mosaico(p: &egui::Painter, b: Rect, t: &Tema, px: Option<&[u8]>, luce: f32) {
+fn mosaico(p: &egui::Painter, b: Rect, t: &Tema, px: Option<&[u8]>, luce: f32, raggio: f32) {
     const L: f32 = 7.;
     let (nx, ny) = ((b.width() / L).ceil().max(1.) as usize, (b.height() / L).ceil().max(1.) as usize);
     let grande = b.width().max(b.height());
@@ -16,6 +16,8 @@ fn mosaico(p: &egui::Painter, b: Rect, t: &Tema, px: Option<&[u8]>, luce: f32) {
             let (u, v) = ((x as f32 + 0.5) / nx as f32, (y as f32 + 0.5) / ny as f32);
             let soglia = (BAYER[y % 4][x % 4] + 0.5) / 16.;
             if soglia > 1.35 - v * 1.7 { continue }
+            let fuori = ((vec2(x as f32 + 0.5, y as f32 + 0.5) * L - b.size() / 2.).abs() - b.size() / 2. + Vec2::splat(raggio)).max(Vec2::ZERO);
+            if fuori.length() > raggio - 2. && raggio > 0. { continue }
             let c = if let Some(px) = px {
                 let dove = |k: f32, lato: f32| ((0.5 + (k - 0.5) * lato / grande) * LATO as f32) as usize;
                 let (cx, cy) = (dove(u, b.width()), dove(v, b.height()));
@@ -149,28 +151,37 @@ impl App {
         if resp.clicked() { self.stella(); }
     }
 
-    /// I sei temi: quello scelto si allarga. Gli id hanno il prefisso, «copertina» da sola è già l'album a sinistra.
+    /// I temi: quello scelto si allarga. Gli id hanno il prefisso, «copertina» da sola è già l'album a sinistra.
     pub(super) fn tessere_temi(&self, ui: &Ui, r: Rect, on: usize) -> Option<usize> {
         let n = tema::NOMI.len();
         let durata = if self.still { 0. } else { 0.22 };
         let peso: Vec<f32> = (0..n).map(|i| 1. + 1.5 * ui.ctx().animate_bool_with_time(ui.scope_id().with(("tema largo", i)), i == on, durata)).collect();
         let u = (r.width() - 6. * (n as f32 - 1.)) / peso.iter().sum::<f32>();
         let (mut x, mut hit) = (r.left(), None);
+        let vetro = self.vetro();
         for (i, nome) in tema::NOMI.iter().enumerate() {
             let b = Rect::from_min_size(pos2(x, r.top()), vec2(u * peso[i], r.height()));
             x = b.right() + 6.;
             let resp = ui.interact(b, ui.scope_id().with(("tema", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() { hit = Some(i); }
-            let (scelto, album) = (i == on, i + 1 == n);
+            let (scelto, album, lente) = (i == on, i == tema::COPERTINA, i == tema::VETRO);
             let t = Tema::numero(i, self.tema_album.as_ref());
             let px = Some(&self.pixel[..]).filter(|p| album && self.has_art && p.len() == LATO * LATO * 4);
             let p = ui.painter();
-            p.rect_filled(b, 0, tema::col(t.fondo));
-            if !album || self.tema_album.is_some() { mosaico(p, b, &t, px, if scelto || resp.hovered() { 1. } else { 0.72 }); }
+            p.rect_filled(b, if vetro { 16 } else { 0 }, tema::col(t.fondo));
+            if !album || self.tema_album.is_some() { mosaico(p, b, &t, px, if scelto || resp.hovered() { 1. } else { 0.72 }, if vetro { 16. } else { 0. }); }
+            if lente { // due gocce vere sopra il mosaico
+                self.copia(p);
+                let d = (b.height() * 0.46).min(b.width() * 0.62);
+                for (c, d) in [(pos2(b.left() + d * 0.72, b.top() + d * 0.68), d), (pos2(b.right() - d * 0.42, b.top() + d * 1.12), d * 0.52)] {
+                    self.lastra(p, Rect::from_center_size(c, Vec2::splat(d)), d, Pasta::Goccia, 1., 0.3);
+                }
+            }
             let c = if scelto || resp.hovered() { tema::col(t.testo) } else { tema::col(t.tenue) };
             let k = (peso[i] - 1.) / 1.5;
             if scelto || u > 74. { line(ui, pos2(b.left() + 9., b.bottom() - 9.), Align2::LEFT_BOTTOM, nome, font("titolo", 14. + 8. * k), c, b.width() - 12.); }
-            if scelto { p.rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() - 3.), b.max), 0, tema::col(t.accento)); }
+            if scelto && vetro { p.rect_stroke(b, 16, egui::Stroke::new(2., bianco(0.9)), egui::StrokeKind::Inside); }
+            else if scelto { p.rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() - 3.), b.max), 0, tema::col(t.accento)); }
             if album && self.tema_album.is_none() { line(ui, b.min + vec2(9., 10.), Align2::LEFT_TOP, "play something", font("testo", 12.5), dim(), b.width() - 14.); }
         }
         hit
@@ -187,14 +198,16 @@ impl App {
             if resp.clicked() { hit = Some(i); }
             let (scelta, sopra) = (i == on, resp.hovered());
             let p = ui.painter();
-            p.rect_filled(b, 0, if scelta { pieno().gamma_multiply(0.30) } else { fg().gamma_multiply(if sopra { 0.09 } else { 0.04 }) });
+            let vetro = self.vetro();
+            if vetro { p.rect_filled(b, 16, bianco(if scelta { 0.22 } else if sopra { 0.12 } else { 0.06 })); }
+            else { p.rect_filled(b, 0, if scelta { pieno().gamma_multiply(0.30) } else { fg().gamma_multiply(if sopra { 0.09 } else { 0.04 }) }); }
             let vivo = !self.still && (sopra || scelta && self.playing);
             let t = if vivo { (ui.input(|i| i.time) % 1000.) as f32 } else { 0.7 };
             if vivo { ui.ctx().request_repaint_after(self.passo()); }
             let q = Rect::from_center_size(pos2(b.center().x, b.top() + (b.height() - 20.) / 2.), vec2((w - 24.).min(60.), b.height() - 42.));
             icona(p, i, q, if scelta { caldo() } else if sopra { fg() } else { dim() }, t);
             line(ui, pos2(b.center().x, b.bottom() - 7.), Align2::CENTER_BOTTOM, nome, font("testo", 13.), if scelta || sopra { fg() } else { dim() }, w - 4.);
-            if scelta { p.rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() - 3.), b.max), 0, acc()); }
+            if scelta && !vetro { p.rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() - 3.), b.max), 0, acc()); }
         }
         hit
     }
@@ -204,6 +217,13 @@ impl App {
         let b = Rect::from_min_size(pos2(destra.x - 40., destra.y - 9.), vec2(40., 18.));
         let k = ui.ctx().animate_bool_with_time(ui.scope_id().with(("interruttore", id)), on, if self.still { 0. } else { 0.14 });
         let p = ui.painter();
+        if self.vetro() {
+            let b = b.expand2(vec2(1., 3.));
+            p.rect_filled(b, 12, bianco(0.16));
+            if k > 0. { p.rect_filled(b, 12, medio().lerp_to_gamma(Color32::WHITE, 0.12).gamma_multiply(0.9 * k)); }
+            p.rect_filled(Rect::from_min_size(pos2(b.left() + 2.5 + 15. * k, b.top() + 2.5), vec2(b.width() - 20., b.height() - 5.)), 10, bianco(0.96));
+            return;
+        }
         p.rect_filled(b, 0, fg().gamma_multiply(0.14));
         if k > 0. { sfuma(p, Rect::from_min_max(b.min, pos2(b.left() + b.width() * k, b.bottom())), &[pieno(), medio()]); }
         p.rect_filled(Rect::from_min_size(pos2(b.left() + 3. + 22. * k, b.top() + 3.), vec2(12., 12.)), 0, if on { fg() } else { dim() });

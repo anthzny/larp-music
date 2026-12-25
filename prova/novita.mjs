@@ -1,11 +1,11 @@
 // Prova le novità con mouse e tastiera veri su uno schermo finto. Senza account: anteprime da 90 secondi.
-// uso: node prova/novita.mjs <cartella> [suono|vista]   (senza gruppo li fa uno dopo l'altro: insieme scaldano troppo il PC)
+// uso: node prova/novita.mjs <cartella> [suono|vista|vetro]   (senza gruppo li fa uno dopo l'altro: insieme scaldano troppo il PC)
 import { spawn, execFileSync, execSync } from 'node:child_process';
-import { mkdirSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 const [radice, gruppo] = process.argv.slice(2);
 if (!gruppo) {
-  const esiti = []; for (const g of ['suono', 'vista']) esiti.push(await new Promise(r => spawn('node', [process.argv[1], radice, g], { stdio: 'inherit' }).on('exit', r)));
+  const esiti = []; for (const g of ['suono', 'vista', 'vetro']) esiti.push(await new Promise(r => spawn('node', [process.argv[1], radice, g], { stdio: 'inherit' }).on('exit', r)));
   process.exit(esiti.some(Boolean) ? 1 : 0);
 }
 const out = `${radice}/${gruppo}`, data = out + '/dati', sock = out + '/s.sock', sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -97,8 +97,9 @@ if (gruppo === 'vista') {
     check('galassia: esc esce', (await st('tasto:esc')).dove === 'Elenco'); check('galassia: comando', (await st('comando:galaxy')).dove === 'Galassia'); await cmd('tasto:u');
     // impostazioni
     await clic(288, 22); s = await until(s => s.dove === 'Impostazioni', 1500); check('impostazioni: pulsante', s); await until(v => v.fotogrammi > s.fotogrammi + 3, 3000); const com = JSON.stringify([s.prefs, s.modo, s.vera, s.quiete]);
-    await clic(820, 170); s = await until(s => s.tema === 'matrix' && s.colore[1] > .9, 2000); check('impostazioni: tema dal vivo', s, s?.colore.map(v => v.toFixed(2)) ?? JSON.stringify([(await st()).tema, (await st()).dove, (await st()).colore])); await foto('impostazioni');
-    await clic(1104, 170); s = await until(s => s.tema === 'cover', 1500); check('impostazioni: il tema copertina si sceglie col mouse', s); await sleep(800); await foto('impostazioni-copertina'); await clic(1104, 170); await sleep(200);
+    await clic(777, 170); s = await until(s => s.tema === 'matrix' && s.colore[1] > .9, 2000); check('impostazioni: tema dal vivo', s, s?.colore.map(v => v.toFixed(2)) ?? JSON.stringify([(await st()).tema, (await st()).dove, (await st()).colore])); await foto('impostazioni');
+    await clic(1025, 170); s = await until(s => s.tema === 'cover', 1500); check('impostazioni: il tema copertina si sceglie col mouse', s); await sleep(800); await foto('impostazioni-copertina');
+    await clic(1104, 170); s = await until(s => s.tema === 'glass' && s.vetro === 1, 2500); check('impostazioni: il tema di vetro si sceglie col mouse', s); await sleep(400); await foto('impostazioni-vetro'); await clic(1025, 170); await until(s => s.tema === 'cover' && s.vetro === 0, 2500);
     x('mousemove', 673, 397, 'mousedown', 1); x('mousemove', 500, 397); await sleep(120); x('mouseup', 1); await sleep(100); check('impostazioni: cursore', (await st()).prefs.pioggia < .3, (await st()).prefs.pioggia);
     const voci = [[1, 'modo'], [2, 'vera'], [4, 'faville'], [5, 'testi'], [6, 'fps60'], [7, 'vel'], [8, 'freno'], [9, 'riposo'], [10, 'scatola'], [12, 'quiete']], leggi = (s, k) => k in s.prefs ? s.prefs[k] : s[k], ferme = [];
     for (const [i, k] of voci) { s = await st('voce:' + i); const d = leggi(s, k), e = leggi(await st('tasto:destra'), k); if (d === e) ferme.push(k); } check('impostazioni: ogni voce cambia con le frecce', !ferme.length, ferme.join(' '));
@@ -127,4 +128,32 @@ if (gruppo === 'vista') {
     s = await st('tasto:u'); check('riavvio: ritrova la costellazione', s.rotta >= 35, s.rotta); await sleep(1700); await foto('riavvio');
   });
 }
+if (gruppo === 'vetro') await run(async () => {
+  let s = await suona('daft punk'), t = 1, parole = 0; check('suona', s, s?.brano);
+  // un testo inventato, con le sillabe a tempo e una pausa in mezzo
+  const frasi = ['Lights go down on the edge of town', 'I can hear the city breathing slow', 'Every window holds a different sound', 'And the night is letting go', 'We were running through the static', '', 'Hold on to the glow', 'Even when the signal fades', 'Turn it up and let it show', 'All the colours that we made', 'Falling like a satellite', 'Drawing circles in the rain'];
+  const ttml = '<tt><body><div>' + frasi.map(f => { if (!f) { t += 8; return ''; } const da = t, w = f.split(' ').map(p => { const a = t; t += .3; parole++; return `<span begin="${a.toFixed(2)}" end="${t.toFixed(2)}">${p}</span>`; }).join(' '); t += .5; return `<p begin="${da.toFixed(2)}" end="${(t - .5).toFixed(2)}">${w}</p>`; }).join('') + '</div></body></tt>';
+  writeFileSync(out + '/prova.ttml', ttml); const testo = () => cmd(`ttml:${out}/prova.ttml`), fermo = s => s.liquido.presenza === 1 && Math.abs(s.liquido.scarto) < 6; // la riga è alta 60: sullo schermo finto la molla ha pochi fotogrammi
+  // tutta finestra
+  await cmd('comando:theme glass'); check('tema', await until(s => s.tema === 'glass' && s.vetro === 1, 2500));
+  await cmd('tasto:f'); await testo(); await cmd('comando:jump 0:05'); s = await until(fermo, 8000); check('testi a tutta finestra', s && s.liquido.righe === 12, JSON.stringify(s?.liquido)); await foto('largo');
+  await cmd('comando:jump 0:01'); await until(s => s.ora < 3 && fermo(s), 3000); await sleep(400); await clic(200, 330); s = await st(); check('un clic su un verso ci salta', s.ora > 3.5 && s.ora < 20, s.ora?.toFixed(1));
+  // riposo: le lastre sfumano, niente salti
+  const passa = async (via, fine) => { const v = [], e = performance.now() + 2500; await cmd(via); do { v.push((await st()).veste); await sleep(15); } while (v.at(-1) !== fine && performance.now() < e); return v; };
+  const giu = await passa('inattivo:61', 0), su = await passa('premi', 1), dolce = v => v.some(k => k > .05 && k < .95);
+  check('riposo: i comandi sfumano e tornano', giu.at(-1) === 0 && su.at(-1) === 1 && dolce(giu) && dolce(su), `${giu.length} e ${su.length} letture`); await cmd('tasto:f');
+  // galassia
+  await cmd('tasto:u'); await testo(); await cmd('comando:jump 0:05'); s = await until(s => fermo(s) && s.liquido.posto === 1, 4000); check('galassia: fa posto ai testi', s); await sleep(500); await foto('galassia');
+  const chi = s => JSON.stringify([s.liquido.presenza, s.liquido.posto, s.veste, s.dove]), prima = chi(await st()), p = await cmd('cartolina'); check('cartolina: salvata, poi tutto è dov’era', existsSync(p) && chi(await st()) === prima, p);
+  // cambio di canzone: finché il testo nuovo non ha risposto la galassia non si muove
+  await cmd('tasto:n'); const attesa = []; for (let e = performance.now() + 5000; performance.now() < e;) { s = await st(); if (s.versi === 0 && !s.info.length) attesa.push(s.liquido.posto); if (s.info.length && attesa.length) break; await sleep(8); }
+  check('galassia: ferma mentre arriva il testo', attesa.length && attesa.every(k => k === 1), `${attesa.length} letture, minimo ${Math.min(...attesa)}`);
+  check('galassia: senza testo torna al centro', await until(s => s.liquido.posto === 0, 3000));
+  // animazioni ridotte: un fotogramma per parola, non uno al secondo
+  await until(s => s.suona && s.pos > .5, 9000); await cmd('comando:calm'); await testo(); await cmd('comando:jump 0:01'); await sleep(900); let a = await st(); await sleep(3000); let b = await st();
+  check('animazioni ridotte: le parole arrivano in tempo', b.quiete && b.fotogrammi - a.fotogrammi >= 9, `${b.fotogrammi - a.fotogrammi} fotogrammi in 3 secondi`); await foto('ridotte'); await cmd('comando:calm'); await cmd('tasto:u');
+  // il resto dell'interfaccia
+  await cmd('tasto:x'); await sleep(2200); await foto('scatola'); await cmd('tasto:esc'); await cmd('bomba:7.5'); await sleep(350); await foto('conto'); check('autodistruzione: z annulla', (await st('tasto:z')).manca == null);
+  await cmd('tasto:?'); await sleep(500); await foto('tasti'); await cmd('tasto:esc'); await cmd('comando:theme ember'); check('si torna indietro', await until(s => s.vetro === 0 && s.tema === 'ember', 2500));
+});
 process.exit(bad ? 1 : 0);

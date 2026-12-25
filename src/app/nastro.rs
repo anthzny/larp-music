@@ -187,8 +187,13 @@ impl App {
         let u = ui.new_child(egui::UiBuilder::new().max_rect(s).layer_id(layer));
         let (n, k) = (m.ceil(), if self.still { 0. } else { 1. - (m.ceil() - m) as f32 });
         let c = pos2(s.center().x, s.height() * 0.42);
-        u.painter().rect_filled(s, 0, buio(0.35 + 0.045 * (10. - m as f32)));
-        u.painter().text(c, Align2::CENTER_CENTER, format!("{n:.0}"), font("titolo", 250. + 50. * k * k), rampa(1.).lerp_to_gamma(medio(), 1. - m as f32 / 10.));
+        let vicino = 10. - m as f32;
+        self.fondale(u.painter(), s, 0., Pasta::Velo, (0, 0.35 + 0.045 * vicino), if self.vetro() { 0.5 + 0.05 * vicino } else { 1. });
+        if self.vetro() { // il numero sta in una goccia che si stringe a ogni secondo
+            self.copia(u.painter());
+            self.lastra(u.painter(), Rect::from_center_size(c, Vec2::splat(300. + 44. * k)), 200., Pasta::Pannello, 1., 0.35 + 0.65 * k); // opaco: dietro ci sono scritte
+        }
+        u.painter().text(c, Align2::CENTER_CENTER, format!("{n:.0}"), font("titolo", if self.vetro() { 170. + 24. * k * k } else { 250. + 50. * k * k }), if self.vetro() { fg() } else { rampa(1.).lerp_to_gamma(medio(), 1. - m as f32 / 10.) });
         u.painter().text(c + vec2(0., 190.), Align2::CENTER_CENTER, "z to cancel", font("testo", 20.), dim());
         if !self.still { u.ctx().request_repaint_after(self.passo()); }
     }

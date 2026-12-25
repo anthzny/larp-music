@@ -34,6 +34,7 @@ pub struct Params {
     pub mode: f32,
     pub boost: f32,
     pub boot: f32,
+    pub vetro: f32, // sfondo del tema di vetro: i colori dell'album che scorrono
 }
 
 /// Ogni punto della nuvola è un glifo 5x5.
@@ -46,6 +47,34 @@ const LUCE: &str = "in vec3 v_col; flat in float v_tipo; out vec4 o; void main()
  vec2 p=gl_PointCoord*2.-1.; float d=length(p); if(d>1.) discard; float a;
  if(v_tipo<.5) a=1.-d; else if(v_tipo<1.5){ vec2 q=abs(p); a=exp(-d*d*26.)*1.5+exp(-d*5.)*.42*(1.-d)+exp(-min(q.x,q.y)*46.)*exp(-d*4.6)*.5*(1.-d); }
  else a=(1.-d)*(1.-d); o=vec4(v_col*a,1.);}";
+
+/// Un triangolo che copre tutta la finestra.
+pub const PIENO: &str = "void main(){vec2 p=vec2(float((gl_VertexID&1)*4-1),float((gl_VertexID>>1)*4-1));gl_Position=vec4(p,0.,1.);}";
+
+/// Compila e collega un programma, per OpenGL normale o per quello dei telefoni.
+pub fn programma(gl: &glow::Context, vs: &str, fs: &str) -> Result<glow::Program, String> {
+    let head = if gl.version().is_embedded {
+        "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+    } else {
+        "#version 330 core\n"
+    };
+    // SAFETY: contesto GL corrente, passato da eframe all'avvio.
+    unsafe {
+        let prog = gl.create_program()?;
+        for (ty, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
+            let s = gl.create_shader(ty)?;
+            gl.shader_source(s, &format!("{head}{src}"));
+            gl.compile_shader(s);
+            if !gl.get_shader_compile_status(s) {
+                return Err(gl.get_shader_info_log(s));
+            }
+            gl.attach_shader(prog, s);
+            gl.delete_shader(s);
+        }
+        gl.link_program(prog);
+        if gl.get_program_link_status(prog) { Ok(prog) } else { Err(gl.get_program_info_log(prog)) }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Gfx {
@@ -62,32 +91,8 @@ pub struct Gfx {
 
 impl Gfx {
     pub fn new(gl: &glow::Context) -> Result<Self, String> {
-        let head = if gl.version().is_embedded {
-            "#version 300 es\nprecision highp float;\nprecision highp int;\n"
-        } else {
-            "#version 330 core\n"
-        };
-        let vs = "void main(){vec2 p=vec2(float((gl_VertexID&1)*4-1),float((gl_VertexID>>1)*4-1));gl_Position=vec4(p,0.,1.);}";
-        let link = |vs: &str, fs: &str| -> Result<glow::Program, String> {
-            // SAFETY: contesto GL corrente, passato da eframe all'avvio.
-            unsafe {
-                let prog = gl.create_program()?;
-                for (ty, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
-                    let s = gl.create_shader(ty)?;
-                    gl.shader_source(s, &format!("{head}{src}"));
-                    gl.compile_shader(s);
-                    if !gl.get_shader_compile_status(s) {
-                        return Err(gl.get_shader_info_log(s));
-                    }
-                    gl.attach_shader(prog, s);
-                    gl.delete_shader(s);
-                }
-                gl.link_program(prog);
-                if gl.get_program_link_status(prog) { Ok(prog) } else { Err(gl.get_program_info_log(prog)) }
-            }
-        };
-        let (prog, cloud) = (link(vs, include_str!("scena.glsl"))?, link(include_str!("nuvola.glsl"), PUNTO)?);
-        let cielo = link(include_str!("stelle.glsl"), LUCE)?;
+        let (prog, cloud) = (programma(gl, PIENO, include_str!("scena.glsl"))?, programma(gl, include_str!("nuvola.glsl"), PUNTO)?);
+        let cielo = programma(gl, include_str!("stelle.glsl"), LUCE)?;
         // SAFETY: come sopra.
         unsafe {
             let (cielo_vao, cielo_buf) = (gl.create_vertex_array()?, gl.create_buffer()?);
@@ -165,7 +170,7 @@ impl Gfx {
             for (n, v) in [
                 ("u_time", p.time), ("u_change", p.change), ("u_prog", p.prog), ("u_real", p.real), ("u_wide", p.wide),
                 ("u_pioggia", p.pioggia), ("u_faville", p.faville), ("u_giro", p.giro), ("u_mode", p.mode), ("u_boost", p.boost), ("u_boot", p.boot),
-                ("u_scale", p.scale), ("u_wave", p.wave), ("u_has", p.has), ("u_list", p.list),
+                ("u_scale", p.scale), ("u_wave", p.wave), ("u_has", p.has), ("u_list", p.list), ("u_vetro", p.vetro),
             ] {
                 gl.uniform_1_f32(u(n).as_ref(), v);
             }

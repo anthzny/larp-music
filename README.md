@@ -20,11 +20,14 @@
 - **Black box** (`x`): your real listening stats, stored only on your computer. You can turn it off and wipe it.
 - **Showcase** (`w`): the app performs by itself. Any key stops it and puts everything back.
 - **Share** (`y`, or `share` next to the artist): copies the song's Apple Music link, ready to paste in any chat. Right-click a song in the list to share that one.
-- **Seven scenes** (`v`), six themes (`,`), a terminal (`:`), live telemetry (`d`), synced lyrics (`t`) and postcards (`e`).
+- **Glass lyrics** (`t`): synced lyrics in big glass letters that light up syllable by syllable, right next to the galaxy. Click a line to jump there. They need an Apple Music account and a song that has them.
+- **Glass theme** (`:theme glass`): the whole interface turns into real refracting glass, tinted by the album you're playing.
+- **Seven scenes** (`v`), seven themes (`,`), a terminal (`:`), live telemetry (`d`) and postcards (`e`).
 
 | | |
 |---|---|
 | ![Helix scene, matrix theme](docs/elica.jpg) | ![City scene, ice theme](docs/citta.jpg) |
+| ![Glass theme with synced lyrics](docs/vetro.jpg) | ![Synced lyrics next to the galaxy](docs/testi.jpg) |
 | ![Settings with live preview](docs/impostazioni.jpg) | Press `?` in the app for every key. |
 
 ## Install
@@ -54,7 +57,7 @@ A hidden Chrome opens the official music.apple.com page and the app drives the M
 |---|---|
 | `src/engine.rs`, `engine.js` | Chrome control and the code that runs in the page |
 | `src/app.rs`, `src/app/` | interface (egui) and the newer features |
-| `src/gfx.rs`, `src/*.glsl` | scenes and shaders |
+| `src/gfx.rs`, `src/vetro.rs`, `src/*.glsl` | scenes, glass and shaders |
 | `src/galassia.rs`, `src/scatola.rs`, `src/tema.rs` | galaxy, listening stats, themes |
 
 ## Tests
@@ -65,7 +68,7 @@ Run them one at a time, they are heavy. The last two need `xvfb-run`, `xdotool` 
 cargo test --release
 node prova/motore.mjs
 node prova/prova.mjs /tmp/larp sola
-node prova/novita.mjs /tmp/larp suono    # then: vista
+node prova/novita.mjs /tmp/larp suono    # then: vista, vetro
 ```
 
 ## License

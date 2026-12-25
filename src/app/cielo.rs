@@ -141,27 +141,28 @@ impl App {
     }
 
     /// Sotto questa riga cominciano titolo e comandi.
-    fn fondo_cielo(s: Rect) -> f32 { s.bottom() - 226. }
+    pub(super) fn fondo_cielo(s: Rect) -> f32 { s.bottom() - 226. }
 
     /// Le prime stelle sullo schermo, per le prove col mouse.
     pub(super) fn mappa(&self) -> Vec<(f32, f32, &str)> {
         let Some(s) = self.remote.ctx.get().map(|c| c.content_rect()).filter(|_| self.dove == Dove::Galassia) else { return vec![] };
-        let (c, lato) = Self::quadro_cielo(s);
+        let (c, lato) = self.quadro_cielo(s);
         self.cielo.g.stelle.iter().take(40).filter_map(|t| self.cielo.vista.proietta(t.p, c, lato).map(|(p, _)| (p[0], p[1], t.riga.name.as_str()))).collect()
     }
 
-    /// Centro e lato della galassia in punti dello schermo.
-    pub(super) fn quadro_cielo(s: Rect) -> ([f32; 2], f32) {
+    /// Centro e lato della galassia in punti dello schermo. Con i testi si sposta a sinistra e fa posto.
+    pub(super) fn quadro_cielo(&self, s: Rect) -> ([f32; 2], f32) {
         let alto = Self::fondo_cielo(s) - 40.; // tra la barra e il titolo
-        ([s.center().x, 40. + alto * 0.52], (alto * 1.55).min(s.width() * 0.8))
+        let k = liquido::liscio(self.liquido.posto);
+        ([s.width() * egui::lerp(0.5..=0.33, k), 40. + alto * 0.52], (alto * 1.55).min(s.width() * egui::lerp(0.8..=0.72, k)))
     }
 
     pub(super) fn cielo_gl(&mut self, gl: Option<&glow::Context>, s: Rect, ppp: f32, vista: Vista, nasce: f32) -> Option<Cielo> {
         if std::mem::take(&mut self.cielo.da_mandare) && let Some(gl) = gl {
             self.gfx.stelle(gl, &punti(&self.cielo.g));
         }
-        let (c, lato) = Self::quadro_cielo(s);
-        Some(Cielo { centro: vista.centro, vista: [vista.giro, vista.alzata, vista.distanza], schermo: [c[0] * ppp, c[1] * ppp, lato * ppp], nasce, basso: Self::fondo_cielo(s) * ppp })
+        let (c, lato) = self.quadro_cielo(s);
+        Some(Cielo { centro: vista.centro, vista: [vista.giro, vista.alzata, vista.distanza], schermo: [c[0] * ppp, c[1] * ppp, lato * ppp], nasce, basso: (Self::fondo_cielo(s) + 214. * self.vetroso) * ppp })
     }
 
     /// Quanto si è aperta: 1 quando il disco è al suo posto.
@@ -172,7 +173,7 @@ impl App {
     /// Trascinamento, rotella, inerzia. Restituisce true se si muove ancora.
     pub(super) fn guida(&mut self, ui: &Ui, area: Rect, s: Rect, dt: f32) -> bool {
         let c = ui.interact(area, ui.scope_id().with("cielo"), Sense::click_and_drag());
-        let (centro, lato) = Self::quadro_cielo(s);
+        let (centro, lato) = self.quadro_cielo(s);
         let z = &mut self.cielo;
         let mano = ui.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p) && c.contains_pointer());
         let presa = c.dragged_by(egui::PointerButton::Primary);
@@ -188,7 +189,7 @@ impl App {
             if z.spinta.length() < 0.01 || self.still { z.spinta = Vec2::ZERO; }
         }
         z.vista.alzata = z.vista.alzata.clamp(-1.5, 1.5);
-        z.sopra = if presa { None } else { mano.and_then(|p| z.vista.sotto(&z.g, p.into(), centro, lato, 16.)) };
+        z.sopra = if presa || self.liquido.sopra.is_some() { None } else { mano.and_then(|p| z.vista.sotto(&z.g, p.into(), centro, lato, 16.)) };
         let giro = ui.input(|i| if mano.is_some() { i.smooth_scroll_delta().y } else { 0. });
         if giro != 0. {
             z.lontano = (z.lontano * (-giro / 420.).exp()).clamp(0.32, 3.6);
@@ -217,7 +218,7 @@ impl App {
     pub(super) fn carta(&self, ui: &Ui, s: Rect, v: &Vista, nudo: bool) {
         let a = ((self.nascita() - 0.72) / 0.28).clamp(0., 1.);
         if a <= 0. { return; }
-        let (c, lato) = Self::quadro_cielo(s);
+        let (c, lato) = self.quadro_cielo(s);
         let z = &self.cielo;
         let dove = |i: usize| v.proietta(z.g.stelle[i].p, c, lato).map(|(p, w)| (Pos2::from(p), w));
         let p = ui.painter().with_clip_rect(Rect::from_min_max(s.min, pos2(s.right(), Self::fondo_cielo(s))));
@@ -256,9 +257,11 @@ impl App {
         }).filter(|(_, q, _)| s.shrink(50.).contains(*q) && q.y < Self::fondo_cielo(s) - 24.).collect();
         nomi.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut presi: Vec<Rect> = vec![Rect::from_min_max(pos2(0., 0.), pos2(330., 96.))]; // lì c'è il conto delle canzoni
+        if self.liquido.presenza > 0. { presi.push(Rect::from_min_max(pos2(s.width() * 0.55, 0.), s.max)); }
+        let gia = presi.len();
         let vicino = ((2.6 - v.distanza) / 1.4).clamp(0., 1.);
         for (peso, q, nome) in nomi.into_iter().take(60) {
-            if presi.len() > 9 + (16. * vicino) as usize { break; }
+            if presi.len() - gia > 8 + (16. * vicino) as usize { break; }
             let f = font("testo", (12.5 + peso * 0.9).min(18.));
             let g = p.layout_no_wrap(nome.to_owned(), f, Color32::PLACEHOLDER);
             let r = Align2::CENTER_BOTTOM.anchor_size(q, g.size());
@@ -276,7 +279,7 @@ impl App {
             let m = vec2(t.size().x.max(b.size().x), t.size().y + b.size().y);
             let x = if q.x + 28. + m.x > s.right() - 20. { q.x - 28. - m.x } else { q.x + 28. };
             let o = pos2(x.max(12.), (q.y - m.y / 2.).max(50.));
-            p.rect_filled(Rect::from_min_size(o, m).expand2(vec2(12., 8.)), 4, buio(0.90));
+            self.fondale(&p, Rect::from_min_size(o, m).expand2(vec2(14., 8.)), 18., Pasta::Barra, (4, 0.90), 1.);
             p.galley(o, t.clone(), fg());
             p.galley(o + vec2(0., t.size().y), b, dim());
         }

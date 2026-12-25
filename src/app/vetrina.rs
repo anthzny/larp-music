@@ -150,7 +150,7 @@ impl App {
         let b = ((1. - k) * 3.).min(1.);
         let g = u.painter().layout_no_wrap(testo.clone(), font("testo", 17.), fg());
         let r = Align2::CENTER_CENTER.anchor_size(pos2(s.center().x, 70.), g.size());
-        u.painter().rect_filled(r.expand2(vec2(18., 10.)), 5, buio(0.92 * b));
+        self.fondale(u.painter(), r.expand2(vec2(18., 10.)), 22., Pasta::Barra, (5, 0.92), b);
         u.painter().galley(r.min, g, fg());
         u.ctx().request_repaint_after(self.passo());
     }

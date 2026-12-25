@@ -2,7 +2,7 @@
 uniform vec2 u_org, u_res, u_mouse, u_click;
 uniform vec3 u_cov;                 // angolo in alto a sinistra e lato, in pixel
 uniform float u_time, u_change, u_prog, u_real, u_wide, u_scale, u_wave, u_has, u_list;
-uniform float u_mode, u_boost, u_boot, u_pioggia, u_faville, u_giro;
+uniform float u_mode, u_boost, u_boot, u_pioggia, u_faville, u_giro, u_vetro;
 uniform vec3 u_tinte[6];
 #define OMBRA u_tinte[0]
 #define BASE u_tinte[1]
@@ -50,6 +50,33 @@ float scintille(vec2 p) { // tre strati di faville che salgono ondeggiando
   return v;
 }
 
+mat2 spin(float a) { return mat2(cos(a), -sin(a), sin(a), cos(a)); }
+
+// Tema di vetro: tre copie dell'album, sfocate fino a restare solo colore, che girano piano una sull'altra.
+vec3 flusso(vec2 v) {
+  float t = u_time * .055;
+  vec3 c = vec3(0.);
+  for (float i = 0.; i < 3.; i++) {
+    vec2 w = v + .16 * vec2(sin(v.y * 3.1 + t * 2.3 + i * 2.), cos(v.x * 2.7 - t * 1.9 + i * 4.));
+    w = spin(t * (1. - .8 * i) + i * 2.1) * w * (.42 + .20 * i) + .5 + .10 * vec2(sin(t * 1.7 + i * 3.), cos(t * 1.3 + i * 5.));
+    vec3 k;
+    if (u_has > 0.) {
+      k = vec3(0.);
+      for (int j = 0; j < 4; j++) {
+        vec2 z = 1. - abs(1. - mod(w + .055 * vec2(float(j & 1) * 2. - 1., float(j >> 1) * 2. - 1.), 2.)); // a specchio: niente bordi
+        k += mix(textureLod(u_prev, z, 6.).rgb, textureLod(u_art, z, 6.).rgb, u_change) * .25;
+      }
+    } else {
+      float l = .5 + .5 * sin(w.x * 5. + w.y * 3. + i * 2.);
+      k = mix(mix(OMBRA, BASE, l), MEDIO, smoothstep(.55, 1., .5 + .5 * sin(w.y * 6. - w.x * 2. + i))) * .9;
+    }
+    c = i < .5 ? k : mix(c, k, smoothstep(.25, .85, .5 + .5 * sin(v.x * 2.2 + v.y * 1.6 + t * 3. + i * 2.4)));
+  }
+  float l = lum(c);
+  c = max(mix(vec3(l), c, 1.45), 0.);
+  return c * .36 / (l + .13) * smoothstep(0., .05, l) + BASE * .07; // chiari e scuri si avvicinano: gli album neri prendono luce, sui bianchi il testo si legge
+}
+
 vec3 sfondo(vec2 p, vec2 q) {
   float s = 15. * u_scale;
   vec2 g = p / s, cell = floor(g), f = fract(g);
@@ -62,15 +89,17 @@ vec3 sfondo(vec2 p, vec2 q) {
   vec3 a = textureLod(u_art, clamp(q, .08, .92), 6.).rgb;
   float al = lum(a);
   vec3 alone = mix(mix(BASE, MEDIO, .62) * .74, BASE * .84, smoothstep(0., .40, d)); // caldo vicino, freddo lontano
-  c += mix(alone * (al * 1.2 + .15), a * alone * 1.6, .25) * exp(-d * 4.2) * .44 * u_has;
+  c += mix(alone * (al * 1.2 + .15), a * alone * 1.6, .25) * exp(-d * 4.2) * .44 * u_has * (1. - .7 * u_vetro);
   // orizzonte di brace dietro al titolo, a tutta finestra
   vec2 h2 = p / u_res - vec2(.5, .60);
-  c += mix(mix(MEDIO, CALDO, .40) * vec3(1., .85, .60), MEDIO * .82, smoothstep(0., .5, abs(h2.x))) * exp(-h2.y * h2.y * 60. - h2.x * h2.x * 5.) * .50 * u_wide * u_has;
+  c += mix(mix(MEDIO, CALDO, .40) * vec3(1., .85, .60), MEDIO * .82, smoothstep(0., .5, abs(h2.x))) * exp(-h2.y * h2.y * 60. - h2.x * h2.x * 5.) * .50 * u_wide * u_has * (1. - u_vetro);
   float su = smoothstep(.05, 1., p.y / u_res.y);
   if (u_faville > 0.) c += mix(mix(MEDIO, CALDO, .25), CALDO, su) * scintille(p) * (.55 + .45 * su) * 1.9 * u_faville;
   float destra = smoothstep(u_list, u_list + 90. * u_scale, p.x) * step(1., u_list);
   float comandi = (1. - destra) * smoothstep(0., .06, q.y - 1.);
-  return c * (1. - .78 * destra) * (1. - .60 * comandi);
+  c *= mix((1. - .78 * destra) * (1. - .60 * comandi), .85, u_vetro);
+  if (u_vetro > 0.) c += flusso((p - .5 * u_res) / u_res.y) * u_vetro;
+  return c;
 }
 
 vec3 copertina(vec2 q) {
@@ -96,8 +125,6 @@ vec3 copertina(vec2 q) {
   vec3 real = mix(texture(u_prev, e).rgb, texture(u_art, e).rgb, step(dist, front));
   return mix(out_, real, u_real);
 }
-
-mat2 spin(float a) { return mat2(cos(a), -sin(a), sin(a), cos(a)); }
 
 // Geometrie decorative: il tempo arriva dalla regia, mai dal segnale audio.
 vec3 scena(vec2 q) {
@@ -146,6 +173,11 @@ void main() {
   vec2 t = c + .5;
   vec3 col = FONDO + sfondo(p, q);
   vec2 b = step(vec2(0.), t) * step(t, vec2(1.));
+  // col vetro la copertina ha gli angoli tondi
+  float giro = 22. * u_scale / u_cov.z;
+  vec2 ang = abs(t - .5) - .5 + giro;
+  float tondo = mix(1., clamp(.5 - (length(max(ang, 0.)) + min(max(ang.x, ang.y), 0.) - giro) * u_cov.z, 0., 1.), u_vetro * (1. - u_wide));
+  vec3 fuori = col;
   if (b.x * b.y > 0. && u_has > 0. && u_mode < 2.5) {
     // Strappi per fascia: un solo impulso in dissolvenza, limitato alla copertina.
     float shock = pow(1. - u_change, 2.);
@@ -167,12 +199,12 @@ void main() {
       art += CALDO * rings * segments * smoothstep(.22, .40, radius) * u_boost;
     }
     vec3 dietro = max(col - FONDO, 0.) * u_wide * (1. - u_real);
-    col = FONDO + art + dietro * .8;
+    col = mix(fuori, FONDO + art + dietro * mix(.8, .55, u_vetro), tondo);
   }
-  col *= .95 + .05 * sin(p.y * 3.14159 / (1.5 * u_scale));
+  col *= mix(.95 + .05 * sin(p.y * 3.14159 / (1.5 * u_scale)), 1., u_vetro);
   vec2 v = p / u_res - .5;
   col *= 1. - dot(v, v) * .55;
-  col *= 1. - u_wide * .90 * smoothstep(.46, .80, p.y / u_res.y);
+  col *= 1. - u_wide * .90 * (1. - .75 * u_vetro) * smoothstep(.46, .80, p.y / u_res.y);
   col += (hash(gl_FragCoord.xy) - .5) / 255.;
   // Accensione catodica solo sullo sfondo: i controlli egui restano disponibili.
   float aperture = smoothstep(0., .85, u_boot);

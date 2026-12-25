@@ -9,11 +9,12 @@ Tasti: `/` cerca · `j` `k` o frecce · Invio apre o suona · Esc indietro · sp
 
 - `src/engine.rs` Chrome su due pipe private, `engine.js` dentro la pagina di Apple
 - `src/app.rs` interfaccia (egui), `src/gfx.rs`, `src/scena.glsl` e `src/nuvola.glsl` scena, `src/regia.rs` effetti e telemetria
+- `src/vetro.rs`, `src/vetro.glsl`, `src/lastra.glsl`, `src/lettere.glsl` il vetro; `src/app/lastre.rs` dove sta nell'interfaccia, `src/app/liquido.rs` i testi
 - `src/app/` funzioni nuove (nastro, cielo, impostazioni, vetrina, nera), `src/galassia.rs`, `src/scatola.rs`, `src/tema.rs`, `src/stelle.glsl`
 - `src/testi.rs` lettura dei testi TTML
 - `src/dati.rs` righe e memoria su disco, `src/main.rs` avvio, tasti multimediali, istanza unica
 
-Prove, una per volta (sono pesanti): `cargo test --release`, `node prova/motore.mjs`, e dopo la compilazione `node prova/prova.mjs <cartella> sola` e `node prova/novita.mjs <cartella> suono` o `vista` (schermo finto, senza account). `node prova/gpu.mjs <cartella>` misura i consumi veri aprendo una finestra muta.
+Prove, una per volta (sono pesanti): `cargo test --release`, `node prova/motore.mjs`, e dopo la compilazione `node prova/prova.mjs <cartella> sola` e `node prova/novita.mjs <cartella> suono`, `vista` o `vetro` (schermo finto, senza account). `node prova/gpu.mjs <cartella>` misura i consumi veri aprendo una finestra muta.
 
 Funzioni (tutte anche nella barra in alto o nel terminale):
 - **Galassia** (`u`): la tua musica come stelle 3D, raggruppate per artista. Trascina per girare, rotella per lo zoom, passa sopra per leggere, clic per suonare. La coda prosegue con le stelle vicine e la rotta si vede come una costellazione. Senza account mostra la classifica.
@@ -24,13 +25,14 @@ Funzioni (tutte anche nella barra in alto o nel terminale):
 - **Vetrina** (`w`): circa 40 secondi in cui l'app si esibisce da sola. Qualsiasi tasto la ferma e tutto torna com'era.
 - **Cartolina** (`e`): salva scena e titolo in `~/Pictures/larp-music`.
 - **Condividi** (`y`, `:share` o la scritta `share` accanto all'artista): copia il link Apple Music della canzone. Col tasto destro su una riga dell'elenco si copia quella.
-- **Impostazioni** (`,`): temi (ember, violet, matrix, ice, blood, cover), scena, pioggia, scintille, testi, 30 o 60 fotogrammi, nastro e freno, riposo, scatola nera, registro, animazioni ridotte. Anteprima dal vivo e «undo changes».
+- **Impostazioni** (`,`): temi (ember, violet, matrix, ice, blood, cover, glass), scena, pioggia, scintille, testi, 30 o 60 fotogrammi, nastro e freno, riposo, scatola nera, registro, animazioni ridotte. Anteprima dal vivo e «undo changes».
 
 Chicche:
 - `v` cambia scena: ascii, tunnel, vinyl e quattro nuvole 3D di 40.000 glifi: hologram, globe, helix, city. Resta quella scelta anche al riavvio.
 - `:` terminale con completamento (`Tab`): `galaxy`, `settings`, `black box`, `showcase`, `postcard`, `share`, `theme`, `tape`, `loop`, `self-destruct`, `search`, `mode`, `volume`, `mute`, `lyrics`, `intercept`, `jump`, `overdrive`, `idle`, `dossier`, `calm`, `star`, `keys`, `help`.
 - `d` telemetria vera, una lettura al secondo e solo a pannello aperto: CPU e RAM di app e Chrome da `/proc`, audio scaricato, bitrate, licenza Widevine, scheda video.
-- `t` testi a tempo, a tutta finestra (servono l'account e un brano che li abbia).
+- `t` testi a tempo, a tutta finestra e nella galassia (servono l'account e un brano che li abbia). Nella galassia e nel tema `glass` sono lettere di vetro che si accendono sillaba per sillaba; un clic su un verso porta lì.
+- `:theme glass`: tutta l'interfaccia diventa vetro che rifrange la scena, con i colori dell'album.
 - `i` intercetta: scheda del brano dal catalogo Apple (autori, etichetta, ISRC, UPC, formati).
 - `?` pagina dei tasti. Codice Konami o `:overdrive`: caleidoscopio per 8 secondi.
 - Dopo 60 secondi senza toccare nulla (si cambia nelle impostazioni), mentre suona, parte il riposo: resta solo il titolo e le scene si alternano ogni 40 secondi.

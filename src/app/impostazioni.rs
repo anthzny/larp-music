@@ -225,7 +225,7 @@ impl App {
 
     /// La voce su cui agiscono le frecce.
     fn segno(&self, ui: &Ui, r: Rect) {
-        ui.painter().rect_filled(Rect::from_min_max(pos2(r.left() - 12., r.top() + 4.), pos2(r.left() - 9., r.bottom() - 4.)), 0, caldo());
+        ui.painter().rect_filled(Rect::from_min_max(pos2(r.left() - 12., r.top() + 4.), pos2(r.left() - 9., r.bottom() - 4.)), 2, caldo());
     }
 
     /// Una voce: nome e controllo su due righe, oppure affiancati a distanza `lab`.
@@ -256,12 +256,16 @@ impl App {
                     self.scorri(i, (p.x - b.left()) / b.width());
                 }
                 let (p, y) = (ui.painter(), b.center().y);
-                p.rect_filled(b, 0, fg().gamma_multiply(0.14));
                 let x = b.left() + b.width() * v;
                 let zero = if i == 7 { b.center().x } else { b.left() }; // il nastro parte dal centro
+                if self.vetro() {
+                    self.cursore_vetro(ui, b, zero, x, d.id, d.hovered() || d.dragged());
+                } else {
+                p.rect_filled(b, 0, fg().gamma_multiply(0.14));
                 sfuma(p, Rect::from_x_y_ranges(zero.min(x)..=zero.max(x), b.y_range()), &[pieno(), rampa(0.3 + 0.7 * v)]);
                 if i == 7 { p.rect_filled(Rect::from_center_size(pos2(zero, y), vec2(1.5, 12.)), 0, dim()); }
                 p.rect_filled(Rect::from_center_size(pos2(x, y), if d.hovered() || d.dragged() { vec2(7., 20.) } else { vec2(5., 16.) }), 0, fg());
+                }
                 p.text(pos2(r.right(), ty), Align2::RIGHT_CENTER, t, font("mono", 13.), fg());
             }
         }
@@ -295,12 +299,14 @@ impl App {
             size = (size * (c.width() - aria * n) / largo(size)).clamp(10., size);
         }
         let (mut x, mut hit) = (c.left(), None);
+        let vetro = self.vetro();
         for (i, t) in l.iter().enumerate() {
             let g = ui.painter().layout_no_wrap((*t).into(), font("testo", size), Color32::PLACEHOLDER);
             let b = Rect::from_min_size(pos2(x, c.center().y - g.size().y / 2.), g.size());
             let (h, col) = self.button(ui, b.expand2(vec2(aria / 2., 6.)), &format!("{id} {t}"), "");
+            if i == on && vetro { ui.painter().rect_filled(self.scivola(ui, &format!("segmento {id}"), b.expand2(vec2(aria / 2., 4.))), 14, bianco(0.20)); }
             ui.painter().galley(b.min, g, if i == on { fg() } else { col });
-            if i == on { ui.painter().rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() + 2.), pos2(b.right(), b.bottom() + 4.)), 0, acc()); }
+            if i == on && !vetro { ui.painter().rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() + 2.), pos2(b.right(), b.bottom() + 4.)), 0, acc()); }
             if h { hit = Some(i); }
             x = b.right() + aria;
         }

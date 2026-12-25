@@ -14,8 +14,16 @@ pub struct Tema {
     pub tenue: Rgb,
 }
 
-/// L'ultimo si calcola dalla copertina.
-pub const NOMI: [&str; 6] = ["ember", "violet", "matrix", "ice", "blood", "cover"];
+/// Gli ultimi due si calcolano dalla copertina; con «glass» cambia anche il materiale di tutta l'interfaccia.
+pub const NOMI: [&str; 7] = ["ember", "violet", "matrix", "ice", "blood", "cover", "glass"];
+pub const COPERTINA: usize = 5;
+pub const VETRO: usize = 6;
+
+/// I colori del vetro finché non c'è un album: viola, rosa e pesca.
+const AURORA: Tema = Tema {
+    tinte: [[0.10, 0.07, 0.30], [0.34, 0.24, 0.86], [0.86, 0.34, 0.66], [1., 0.64, 0.46], [1., 0.95, 0.90]],
+    fondo: [0.036, 0.032, 0.056], pieno: h(0x6d3bff), accento: h(0xd9ccff), testo: [1.; 3], tenue: h(0xc9c5d4),
+};
 
 const fn h(v: u32) -> Rgb {
     [(v >> 16) as f32 / 255., ((v >> 8) & 255) as f32 / 255., (v & 255) as f32 / 255.]
@@ -83,7 +91,12 @@ impl Tema {
     }
     /// Il tema numero n; per la copertina servono i suoi pixel, altrimenti resta brace.
     pub fn numero(n: usize, copertina: Option<&Tema>) -> Tema {
+        if n == VETRO { return copertina.map_or(AURORA, Tema::vetro) }
         FISSI.get(n).copied().or(copertina.copied()).unwrap_or(FISSI[0])
+    }
+    /// Il vetro non ha un colore suo: scritte bianche, e l'album si vede attraverso.
+    fn vetro(&self) -> Tema {
+        Tema { accento: mix(self.accento, [1.; 3], 0.55), testo: [1.; 3], tenue: porta(mix(self.tenue, [1.; 3], 0.45), 0.79), ..*self }
     }
     pub fn scrivi(&self) -> serde_json::Value {
         let mut v = self.tinte.to_vec();
@@ -167,6 +180,8 @@ mod prove {
         for c in [[200, 30, 30], [250, 230, 20], [20, 40, 220], [10, 200, 90], [0, 0, 0], [255, 255, 255], [120, 120, 120]] {
             temi.push(Tema::da_pixel(&tinta_unita(c)));
         }
+        temi.push(AURORA);
+        temi.extend(temi.clone().iter().map(Tema::vetro));
         for t in temi {
             assert!(t.tinte.windows(2).all(|w| lum(w[0]) < lum(w[1])), "{t:?}");
             assert!(lum(t.fondo) < 0.05 && lum(t.testo) > 0.85, "{t:?}");
@@ -202,7 +217,9 @@ mod prove {
     fn passaggio_tra_due_temi() {
         assert_eq!(FISSI[0].verso(&FISSI[2], 1.).fondo, FISSI[2].fondo);
         assert_eq!(Tema::numero(5, None), FISSI[0]);
-        assert_eq!(NOMI.len(), FISSI.len() + 1);
+        assert_eq!((NOMI.len(), NOMI[COPERTINA], NOMI[VETRO]), (FISSI.len() + 2, "cover", "glass"));
+        assert_eq!(Tema::numero(VETRO, None), AURORA);
+        assert_eq!(Tema::numero(VETRO, Some(&FISSI[2])).tinte, FISSI[2].tinte);
         assert_eq!(Tema::leggi(&FISSI[3].scrivi()), Some(FISSI[3]));
         assert_eq!(Tema::leggi(&serde_json::json!([[1, 2, 3]])), None);
     }

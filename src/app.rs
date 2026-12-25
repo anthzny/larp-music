@@ -5,6 +5,7 @@ use crate::scatola::{Conti, Scatola};
 use crate::tema::{self, Tema, acc, buio, caldo, dim, fg, medio, pieno, rampa};
 use crate::{Msg, Remote};
 use crate::testi::{self, Verso};
+use crate::vetro::Vetro;
 use crate::regia::{Regia, Comando, MODI};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use eframe::{egui_glow, glow};
@@ -19,12 +20,16 @@ use std::time::{Duration, Instant};
 
 mod cielo;
 mod impostazioni;
+mod lastre;
+mod liquido;
 mod nastro;
 mod nera;
 mod tessere;
 mod vetrina;
 
 use impostazioni::{Pannello, Prefs};
+use liquido::liscio;
+use lastre::{Pasta, bianco};
 
 const ROW: f32 = 44.;
 
@@ -82,6 +87,10 @@ pub struct App {
     remote: Remote,
     store: Store,
     gfx: Gfx,
+    lente: Vetro,
+    vetroso: f32, // 1 col tema di vetro
+    barra_x: f32, // dove finiscono le voci in alto
+    liquido: liquido::Liquido,
     t0: Instant,
     first: Option<u128>,
     log: VecDeque<(f32, String)>,
@@ -101,6 +110,7 @@ pub struct App {
     pos_at: Instant,
     versi: Vec<Verso>,
     versi_si: bool,
+    testi_at: Option<Instant>, // quando si è chiesto il testo che non è ancora arrivato
     info: Vec<(&'static str, String)>,
     info_id: String,
     info_at: Option<Instant>,
@@ -161,6 +171,7 @@ pub struct App {
     cartolina: Option<(Option<Sender<String>>, u8)>, // chi aspetta la risposta e fotogrammi già in posa
     lampo: Option<(Instant, String, bool)>, // da quando, testo, se è una foto
     a_cielo: bool, // in questo fotogramma si vede la galassia
+    veste: f32, // 0 quando resta solo la scena, 1 con i comandi e le lastre
     nudo: bool, // solo scena e titolo: riposo, vetrina, cartolina
 }
 
@@ -250,10 +261,10 @@ impl App {
         tema::metti(tinta);
         colora(&cc.egui_ctx);
         let mut a = Self {
-            rx, remote, gfx: Gfx::new(gl)?, t0: now, first: None, log: VecDeque::new(), ready: false,
+            rx, remote, gfx: Gfx::new(gl)?, lente: Vetro::new(gl)?, vetroso: if prefs.tema == tema::VETRO { 1. } else { 0. }, barra_x: 0., liquido: liquido::Liquido::default(), t0: now, first: None, log: VecDeque::new(), ready: false,
             auth: store.get("auth") == true, sf: "it".into(), playing: false, shuffle: false, repeat: 0, pos: 0., dur: 0.,
             vol: store.get("vol").as_f64().unwrap_or(1.) as f32, muto: false, vol_vero: 1., vol_at: None, pos_at: now,
-            versi: vec![], versi_si: store.get("testi") != false, info: vec![], info_id: String::new(), info_at: None, caricato: now, pixel: vec![], now: Row::default(), preview: false,
+            versi: vec![], versi_si: store.get("testi") != false, testi_at: None, info: vec![], info_id: String::new(), info_at: None, caricato: now, pixel: vec![], now: Row::default(), preview: false,
             view: String::new(), path: "~".into(), rows: vec![], sel: 0, trail: vec![], note: "Connecting to Apple Music…".into(),
             top: 0., page: 400., jump: None, wants: HashMap::new(), rid: 0, token: 0, q: String::new(), search_at: None, attesa: vec![],
             focus_q: false, seeking: None, arts: channel(), art: String::new(), has_art: false, changed: now,
@@ -261,7 +272,7 @@ impl App {
             real: store.get("vera") == true, wide: false, show_log: store.get("registro") != false, still, shots: vec![], frames: 0, mosse: 0, cause: vec![], store, regia: Regia::new(),
             prefs, dove: Dove::Elenco, imp: Pannello::default(), tinta: (tinta, tinta, now), tema_album, nastro: nastro::Nastro::default(), cielo: cielo::Spazio::default(),
             cielo_store: Store::open(data.join("galassia.json")), scatola: Scatola::apri(data.join("scatola-nera.jsonl"), prefs.scatola), conti: None, cancella_at: None,
-            vetrina: None, cartolina: None, lampo: None, a_cielo: false, nudo: false,
+            vetrina: None, cartolina: None, lampo: None, a_cielo: false, nudo: false, veste: 1.,
         };
         let last = a.store.rows("coda");
         if let Some(r) = last.get(a.store.get("coda_i").as_u64().unwrap_or(0) as usize) {
@@ -471,7 +482,8 @@ impl App {
         }
         self.info_id = id.clone();
         self.info.clear();
-        self.versi.clear();
+        self.metti_versi(vec![]);
+        self.testi_at = Some(Instant::now());
         let path = if id.starts_with("i.") { format!("/v1/me/library/songs/{id}/catalog") } else { format!("/v1/catalog/{}/songs/{id}", self.sf) };
         self.ask(Want::Info(id), json!({"cmd": "api", "path": path, "params": {"include": "albums", "l": "en-GB"}}));
     }
@@ -480,6 +492,7 @@ impl App {
         let err = m["error"].is_string();
         let x = &m["data"]["data"][0];
         let a = &x["attributes"];
+        self.testi_at = None;
         match want {
             Want::Info(id) if !err => {
                 let al = &x["relationships"]["albums"]["data"][0]["attributes"];
@@ -502,7 +515,7 @@ impl App {
                 }
             }
             Want::Testi { id, cat, parole } => {
-                self.versi = if err { vec![] } else { testi::leggi(a["ttml"].as_str().unwrap_or("")) };
+                self.metti_versi(if err { vec![] } else { testi::leggi(a["ttml"].as_str().unwrap_or("")) });
                 if !self.versi.is_empty() {
                     let modo = if self.versi.iter().any(|v| !v.parole.is_empty()) { "word by word" } else { "line by line" };
                     self.say(format!("lyrics decrypted {modo}, {} lines", self.versi.len()));
@@ -516,8 +529,14 @@ impl App {
         }
     }
 
+    fn metti_versi(&mut self, v: Vec<Verso>) {
+        self.liquido.metti(&v);
+        self.versi = v;
+    }
+
     fn chiedi_testo(&mut self, id: String, cat: String, parole: bool) {
         let path = format!("/v1/catalog/{}/songs/{cat}/{}", self.sf, if parole { "syllable-lyrics" } else { "lyrics" });
+        self.testi_at = Some(Instant::now());
         self.ask(Want::Testi { id, cat, parole }, json!({"cmd": "api", "path": path}));
     }
 
@@ -692,7 +711,7 @@ impl App {
     fn testi_si(&mut self) {
         self.versi_si = !self.versi_si;
         self.store.set("testi", self.versi_si.into());
-        self.say(if self.versi_si { "lyrics on, shown in full window" } else { "lyrics off" });
+        self.say(if self.versi_si { "lyrics on, in full window and in the galaxy" } else { "lyrics off" });
     }
 
     fn set_now(&mut self, r: Row) {
@@ -922,12 +941,13 @@ impl App {
         let h = (s.height() * 0.46).round();
         let r = Rect::from_min_size(pos2(0., -h * (1. - k)), vec2(s.width(), h));
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("terminale"));
+        let vetro = self.vetro();
         let mut t = ui.new_child(egui::UiBuilder::new().max_rect(r).layer_id(layer));
         t.interact(r, t.scope_id().with("fondo"), Sense::click());
         let p = t.painter();
-        p.rect_filled(r, 0, buio(0.95));
-        p.rect_filled(Rect::from_min_max(pos2(0., r.bottom() - 2.), r.max), 0, acc());
-        let rows = ((h - 70.) / 19.) as usize;
+        self.fondale(p, if vetro { r.shrink2(vec2(10., 0.)).translate(vec2(0., 8.)) } else { r }, 28., Pasta::Pannello, (0, 0.95), 1.);
+        if !vetro { p.rect_filled(Rect::from_min_max(pos2(0., r.bottom() - 2.), r.max), 0, acc()); }
+        let rows = ((h - if vetro { 88. } else { 70. }) / 19.) as usize;
         for (i, (at, l)) in self.log.iter().rev().take(rows).enumerate() {
             let y = r.bottom() - 58. - 19. * i as f32;
             p.text(pos2(28., y), Align2::LEFT_BOTTOM, format!("{at:8.2}"), font("mono", 13.), pieno());
@@ -971,13 +991,13 @@ impl App {
         let r = Rect::from_min_size(pos2(s.right() - 24. - 380., 48.), vec2(380., 392.));
         let t = ui.new_child(egui::UiBuilder::new().max_rect(r).layer_id(layer));
         let p = t.painter();
-        p.rect_filled(r, 0, buio(0.93));
+        self.fondale(p, r, 26., Pasta::Pannello, (0, 0.93), 1.);
         // angoli da mirino
-        for (c, dx, dy) in [(r.left_top(), 1., 1.), (r.right_top(), -1., 1.), (r.left_bottom(), 1., -1.), (r.right_bottom(), -1., -1.)] {
+        if !self.vetro() { for (c, dx, dy) in [(r.left_top(), 1., 1.), (r.right_top(), -1., 1.), (r.left_bottom(), 1., -1.), (r.right_bottom(), -1., -1.)] {
             let st = egui::Stroke::new(2., acc());
             p.line_segment([c, c + vec2(18. * dx, 0.)], st);
             p.line_segment([c, c + vec2(0., 18. * dy)], st);
-        }
+        } }
         let g = &self.regia;
         let (x, w) = (r.left() + 20., r.width() - 40.);
         for (i, name) in ["app", "chrome"].into_iter().enumerate() {
@@ -1015,7 +1035,7 @@ impl App {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("tasti"));
         let t = ui.new_child(egui::UiBuilder::new().max_rect(s).layer_id(layer));
         if t.interact(s, t.scope_id().with("chiudi tasti"), Sense::click()).clicked() { self.regia.tasti = false; }
-        t.painter().rect_filled(s, 0, buio(0.97));
+        self.fondale(t.painter(), s, 0., Pasta::Velo, (0, 0.97), 1.);
         t.painter().text(pos2(56., 60.), Align2::LEFT_TOP, "Keys", font("titolo", 44.), fg());
         for (i, (k, v)) in [
             ("u", "galaxy"), ("x", "black box"), ("w", "showcase"), (",", "settings"), ("e", "save a postcard"), ("y", "share: copy the song link"), ("right click", "share a song from the list"), ("<  >  0", "tape: slower, faster, normal"), ("o", "loop: start, end, off"), ("z", "self-destruct"),
@@ -1073,7 +1093,7 @@ impl App {
                     self.regia.attivo = Instant::now() - Duration::from_secs(seconds.min(3600));
                 }
             }
-            "ttml" => self.versi = testi::leggi(&std::fs::read_to_string(v).unwrap_or_default()),
+            "ttml" => self.metti_versi(testi::leggi(&std::fs::read_to_string(v).unwrap_or_default())),
             "stella" => if let Ok(i) = v.parse() { self.suona_stella(i); },
             "guarda" => { // giro, alzata, distanza
                 let n: Vec<f32> = v.split(' ').filter_map(|x| x.parse().ok()).collect();
@@ -1112,7 +1132,7 @@ impl App {
             "pronto": self.ready, "auth": self.auth, "suona": self.playing, "pos": self.pos, "dur": self.dur, "brano": self.now.name,
             "righe": self.rows.len(), "percorso": self.path, "primo": self.first, "fotogrammi": self.frames, "mosse": self.mosse, "cause": self.cause, "copertina": self.has_art,
             "prima": self.rows.first().map(|r| (r.name.clone(), r.song)), "album": self.rows.iter().position(|r| r.kind() == "album"),
-            "registro": self.log.iter().map(|l| &l.1).collect::<Vec<_>>(), "sel": self.sel, "nota": self.note, "vol": self.vol, "vol_vero": self.vol_vero, "muto": self.muto, "info": self.info, "versi": self.versi.len(), "verso": testi::attuale(&self.versi, self.adesso()),
+            "registro": self.log.iter().map(|l| &l.1).collect::<Vec<_>>(), "sel": self.sel, "nota": self.note, "vol": self.vol, "vol_vero": self.vol_vero, "muto": self.muto, "info": self.info, "versi": self.versi.len(), "verso": testi::attuale(&self.versi, self.adesso()), "liquido": self.liquido.stato(self.adesso()), "vetro": self.vetroso, "veste": self.veste,
         }).to_string());
     }
 
@@ -1151,14 +1171,17 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
         }
         let mut x = 28.;
+        let vetro = self.vetro();
         for (nome, k, d) in [("galaxy", "u", Some(Dove::Galassia)), ("black box", "x", Some(Dove::Scatola)), ("showcase", "w", None), ("settings", ",", Some(Dove::Impostazioni))] {
             let g = ui.painter().layout_no_wrap(nome.into(), font("testo", 14.5), Color32::PLACEHOLDER);
             let b = Rect::from_min_size(pos2(x, 21. - g.size().y / 2.), g.size());
             let (hit, c) = self.button(ui, b.expand2(vec2(9., 8.)), nome, k);
             let on = d == Some(self.dove);
+            if on && vetro { ui.painter().rect_filled(self.scivola(ui, "voce", b.expand2(vec2(10., 4.))), 14, bianco(0.20)); }
             ui.painter().galley(b.min, g, if on { fg() } else { c });
-            if on { ui.painter().rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() + 1.), pos2(b.right(), b.bottom() + 3.)), 0, acc()); }
+            if on && !vetro { ui.painter().rect_filled(Rect::from_min_max(pos2(b.left(), b.bottom() + 1.), pos2(b.right(), b.bottom() + 3.)), 0, acc()); }
             if hit { self.key(k); }
+            self.barra_x = b.right();
             x = b.right() + 22.;
         }
         for (i, id) in ["chiudi", "ingrandisci", "riduci"].into_iter().enumerate() {
@@ -1200,16 +1223,28 @@ impl App {
         }
     }
 
+    /// Il corpo del titolo si adatta alla larghezza.
+    fn corpo_titolo(&self, ui: &Ui, r: Rect, big: f32) -> f32 {
+        let base = 30. + if self.versi_si && !self.versi.is_empty() || self.a_cielo { 10. } else { 62. } * big;
+        let t = if self.now.name.is_empty() { "Nothing playing" } else { &self.now.name };
+        let full = ui.painter().layout_no_wrap(t.to_owned(), font("titolo", base), fg()).size().x;
+        (base * (r.width() / full.max(1.))).clamp((22. + 18. * big).min(base), base)
+    }
+
+    /// Sotto al titolo. Col vetro a tutta finestra il volume va di fianco ai comandi, quindi si scende.
+    fn riga_comandi(&self, r: Rect, big: f32) -> f32 { r.bottom() - 182. + 34. * big * liscio(self.vetroso) * liscio(self.veste) }
+
+    /// La lastra che sta dietro ai comandi.
+    fn lastra_comandi(&self, ui: &Ui, r: Rect, big: f32) -> Rect {
+        let y = self.riga_comandi(r, big);
+        Rect::from_min_max(pos2(r.left(), y - self.corpo_titolo(ui, r, big) * 1.22 - 12.), pos2(r.right(), r.bottom() + 10.)).expand2(vec2(10. + 14. * big, 0.))
+    }
+
     /// Titolo, barra del tempo e comandi. `r` è lo spazio disponibile.
     fn deck(&mut self, ui: &mut Ui, r: Rect, big: f32) {
         let empty = self.now.name.is_empty();
         let title = if empty { "Nothing playing".into() } else { self.decoded(&self.now.name) };
-        // il corpo del titolo si adatta alla larghezza
-        let base = 30. + if self.versi_si && !self.versi.is_empty() || self.a_cielo { 10. } else { 62. } * big;
-        let f = font("titolo", base);
-        let full = ui.painter().layout_no_wrap(if empty { title.clone() } else { self.now.name.clone() }, f, fg()).size().x;
-        let size = (base * (r.width() / full.max(1.))).clamp((22. + 18. * big).min(base), base);
-        let y = r.bottom() - 182.;
+        let (vetro, size, y) = (self.vetro(), self.corpo_titolo(ui, r, big), self.riga_comandi(r, big));
         line(ui, pos2(r.left(), y), Align2::LEFT_BOTTOM, &title, font("titolo", size), fg(), r.width());
         let who = if empty { "Pick a song and press Enter".into() } else { format!("{}{}", self.now.sub, if self.preview { " (preview)" } else { "" }) };
         line(ui, pos2(r.left(), y + 2.), Align2::LEFT_TOP, &who, font("testo", 16. + 4. * big), dim(), r.width() - 64.);
@@ -1237,9 +1272,13 @@ impl App {
             self.seek(f64::from(s) * self.dur);
         }
         let p = ui.painter();
-        p.rect_filled(track, 0, fg().gamma_multiply(0.14));
         let x = track.left() + track.width() * k;
-        sfuma(p, Rect::from_min_max(track.min, pos2(x, track.bottom())), &[pieno(), rampa(k * 0.5), rampa(k.max(0.35))]);
+        if vetro {
+            self.cursore_vetro(ui, track, track.left(), x, resp.id, (resp.hovered() || resp.dragged()) && !self.nudo);
+        } else {
+            p.rect_filled(track, 0, fg().gamma_multiply(0.14));
+            sfuma(p, Rect::from_min_max(track.min, pos2(x, track.bottom())), &[pieno(), rampa(k * 0.5), rampa(k.max(0.35))]);
+        }
         // pezzo segnato: due tacche con le lettere e la fascia in mezzo
         let segnato = self.nastro.segno.map(|(a, b)| (a.min(b), Some(a.max(b)))).or(self.nastro.pezzo.map(|(a, b)| (a, Some(b)))).or(self.nastro.a.map(|a| (a, None)));
         if let Some((a, b)) = segnato && self.dur > 0. {
@@ -1251,9 +1290,11 @@ impl App {
                 p.text(pos2(x, track.top() - 10.), Align2::CENTER_BOTTOM, l, font("mono", 12.), caldo());
             }
         }
-        let testa = Rect::from_center_size(pos2(x, track.center().y), vec2(5., 16.));
-        alone(p, testa, 2, 22, rampa(k.max(0.35)).gamma_multiply(0.75));
-        p.rect_filled(testa, 0, fg());
+        if !vetro {
+            let testa = Rect::from_center_size(pos2(x, track.center().y), vec2(5., 16.));
+            alone(p, testa, 2, 22, rampa(k.max(0.35)).gamma_multiply(0.75));
+            p.rect_filled(testa, 0, fg());
+        }
         let t = font("mono", 12.);
         p.text(pos2(track.left(), y + 54.), Align2::LEFT_TOP, tempo(f64::from(k) * self.dur), t.clone(), dim());
         p.text(pos2(track.right(), y + 54.), Align2::RIGHT_TOP, tempo(self.dur), t, dim());
@@ -1272,19 +1313,25 @@ impl App {
         // comandi
         let w = r.width().min(360.);
         let cy = y + 102.;
-        let at = |i: f32| pos2(r.left() + w * i, cy);
+        let da = if vetro { egui::lerp(r.left() + (r.width() - w) / 2. * (1. - big)..=r.center().x - w / 2., big) } else { r.left() };
+        let at = |i: f32| pos2(da + w * i, cy);
         let play = Rect::from_center_size(at(0.5), vec2(52., 52.));
         let (hit, c) = self.button(ui, play, "play", "space");
         let sopra = c == acc();
+        if vetro {
+            let k = ui.ctx().animate_bool_with_time(ui.scope_id().with("play gonfio"), sopra, if self.still { 0. } else { 0.16 });
+            self.lastra(ui.painter(), play.expand(2. + 2. * k), 40., Pasta::Goccia, 1., 0.35 + 0.65 * k);
+        } else {
         if self.playing || sopra {
             alone(ui.painter(), play, 7, 34, medio().gamma_multiply(if sopra { 0.60 } else { 0.38 }));
         }
         ui.painter().rect_filled(play, 7, pieno().lerp_to_gamma(medio(), if sopra { 0.55 } else { 0.28 }));
+        }
         let m = play.center();
         let tri = |c: Pos2, s: f32, col| egui::Shape::convex_polygon(vec![c + vec2(-s, -s * 1.15), c + vec2(s, 0.), c + vec2(-s, s * 1.15)], col, egui::Stroke::NONE);
         if self.playing {
             for dx in [-5., 5.] {
-                ui.painter().rect_filled(Rect::from_center_size(m + vec2(dx, 0.), vec2(5., 18.)), 0, fg());
+                ui.painter().rect_filled(Rect::from_center_size(m + vec2(dx, 0.), vec2(5., 18.)), if vetro { 2 } else { 0 }, fg());
             }
         } else {
             ui.painter().add(tri(m + vec2(2., 0.), 9., fg()));
@@ -1304,7 +1351,11 @@ impl App {
             ui.painter().text(at(x), a, text, font("testo", 14.), if on { acc() } else { c });
             if hit { self.key(k) }
         }
-        self.barra_volume(ui, Rect::from_min_size(pos2(r.left(), y + 142.), vec2(w, 26.)));
+        let basso = Rect::from_min_size(pos2(da, y + 142.), vec2(w, 26.));
+        self.barra_volume(ui, if vetro { // a tutta finestra sta a destra dei comandi
+            let lato = Rect::from_min_size(pos2(r.right() - 250., cy - 13.), vec2(250., 26.));
+            Rect::from_min_max(basso.min.lerp(lato.min, big), basso.max.lerp(lato.max, big))
+        } else { basso });
     }
 
     fn barra_volume(&mut self, ui: &Ui, r: Rect) {
@@ -1318,6 +1369,10 @@ impl App {
             let v = ((p.x - b.left()) / b.width()).clamp(0., 1.);
             if (v - self.vol).abs() > 0.004 || self.muto { self.set_vol((v * 100.).round() / 100.); }
         }
+        if self.vetro() {
+            let x = b.left() + b.width() * if self.muto { 0. } else { self.vol };
+            self.cursore_vetro(ui, b, b.left(), x, resp.id, resp.hovered() || resp.dragged());
+        } else {
         // tacche che crescono come un segnale
         const N: usize = 36;
         let step = b.width() / N as f32;
@@ -1328,6 +1383,7 @@ impl App {
             let t = Rect::from_min_max(pos2(b.left() + step * i as f32, b.bottom() - 2. - h), pos2(b.left() + step * (i as f32 + 0.62), b.bottom() - 2.));
             let lit = rampa(k * 1.05);
             ui.painter().rect_filled(t, 0, if on { lit } else { fg().gamma_multiply(if resp.hovered() { 0.20 } else { 0.12 }) });
+        }
         }
         ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, format!("{:.0}", if self.muto { 0. } else { self.vol * 100. }), font("mono", 13.), if self.muto { dim() } else { fg() });
     }
@@ -1345,19 +1401,19 @@ impl App {
         let u = ui.new_child(egui::UiBuilder::new().max_rect(area).layer_id(layer));
         let (c, p) = (area.center(), u.painter());
         let (v, cosa) = if nastro { (self.prefs.vel - 0.5, nastro::giri(self.prefs.vel)) } else if self.muto { (0., "muted".into()) } else { (self.vol, format!("{:.0}", self.vol * 100.)) };
-        p.rect_filled(Rect::from_center_size(c, vec2(300., 190.)), 0, buio(1.).gamma_multiply(0.86 * a));
+        self.fondale(p, Rect::from_center_size(c, vec2(300., 190.)), 44., Pasta::Barra, (0, 0.86), a);
         p.text(c - vec2(0., 18.), Align2::CENTER_CENTER, cosa, font("titolo", 112.), fg().gamma_multiply(a));
         for i in 0..40 {
             let on = v >= (i as f32 + 0.5) / 40.;
             let b = Rect::from_min_size(pos2(c.x - 130. + 6.5 * i as f32, c.y + 58.), vec2(4., 16.));
-            p.rect_filled(b, 0, if on { rampa(i as f32 / 39.) } else { fg().gamma_multiply(0.15) }.gamma_multiply(a));
+            p.rect_filled(b, if self.vetro() { 2 } else { 0 }, if on && self.vetro() { fg() } else if on { rampa(i as f32 / 39.) } else { fg().gamma_multiply(0.15) }.gamma_multiply(a));
         }
         u.ctx().request_repaint_after(self.passo());
     }
 
     /// Testo a tempo sopra la scena: il verso di adesso si decripta mentre arriva.
     fn testo(&self, ui: &mut Ui, s: Rect, wide: f32) {
-        if !self.versi_si || self.versi.is_empty() || wide < 0.6 || self.dove == Dove::Galassia || self.vetrina.is_some() { return; }
+        if !self.versi_si || self.versi.is_empty() || wide < 0.6 || self.vetro() || self.dove == Dove::Galassia || self.vetrina.is_some() { return; }
         let t = self.adesso();
         let i = testi::attuale(&self.versi, t);
         let a = (wide - 0.6) / 0.4;
@@ -1387,7 +1443,7 @@ impl App {
                 // le parole cantate restano accese, quella di adesso passa dal viola all'ambra e poi resta chiara
                 let mut lettere = intero.chars();
                 for w in &v.parole {
-                    let q = ((t - w.da) / (w.a - w.da).max(0.08)).clamp(0., 1.) as f32;
+                    let q = if self.still { f32::from(t >= w.da) } else { ((t - w.da) / (w.a - w.da).max(0.08)).clamp(0., 1.) as f32 };
                     let col = if q < 0.5 { pieno().gamma_multiply(0.8).lerp_to_gamma(caldo(), q * 2.) } else { caldo().lerp_to_gamma(fg(), q * 2. - 1.) };
                     let pezzo: String = lettere.by_ref().take(w.testo.chars().count()).collect();
                     let mut f = egui::TextFormat::simple(font("titolo", size), col.gamma_multiply(a));
@@ -1415,7 +1471,7 @@ impl App {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("intercetta"));
         let u = ui.new_child(egui::UiBuilder::new().max_rect(s).layer_id(layer));
         if u.interact(s, u.scope_id().with("chiudi scheda"), Sense::click()).clicked() { self.info_at = None; }
-        u.painter().rect_filled(s, 0, buio(0.97));
+        self.fondale(u.painter(), s, 0., Pasta::Velo, (0, 0.97), 1.);
         let k = at.elapsed().as_secs_f32();
         line(&u, pos2(56., 56.), Align2::LEFT_TOP, &self.strappo(&self.now.name, k / 0.6), font("titolo", 52.), fg(), s.width() - 112.);
         line(&u, pos2(56., 122.), Align2::LEFT_TOP, &self.now.sub, font("testo", 20.), dim(), s.width() - 112.);
@@ -1450,18 +1506,20 @@ impl App {
         g.hline(p.x + 12.0..=cov.right(), p.y, st);
         g.vline(p.x, cov.top()..=p.y - 12., st);
         g.vline(p.x, p.y + 12.0..=cov.bottom(), st);
-        g.rect_stroke(Rect::from_center_size(p, vec2(24., 24.)), 0, egui::Stroke::new(1.5, fg()), egui::StrokeKind::Middle);
+        g.rect_stroke(Rect::from_center_size(p, vec2(24., 24.)), if self.vetro() { 12 } else { 0 }, egui::Stroke::new(1.5, fg()), egui::StrokeKind::Middle);
         let t = format!("#{:02x}{:02x}{:02x}  {x},{y}", c[0], c[1], c[2]);
         let (dx, a) = if p.x > cov.center().x { (-20., Align2::RIGHT_BOTTOM) } else { (20., Align2::LEFT_BOTTOM) };
         let at = p + vec2(dx, -18.);
-        g.rect_filled(a.anchor_size(at, vec2(140., 16.)).expand(4.), 0, buio(1.));
+        g.rect_filled(a.anchor_size(at, vec2(140., 16.)).expand(4.), if self.vetro() { 10 } else { 0 }, buio(1.));
         g.text(at, a, t, font("mono", 12.), fg());
     }
 
     fn right(&mut self, ui: &mut Ui, r: Rect) {
+        let vetro = self.vetro();
         // ricerca
+        if vetro { ui.painter().rect_filled(Rect::from_min_max(pos2(r.left() - 8., 47.), pos2(r.right(), 77.)), 15, bianco(0.09)); }
         let sq = Rect::from_center_size(pos2(r.left() + 5., 62.), vec2(9., 9.));
-        ui.painter().rect_filled(sq, 0, if self.ready { acc() } else { acc().gamma_multiply(0.35) });
+        ui.painter().rect_filled(sq, if vetro { 5 } else { 0 }, if self.ready { acc() } else { acc().gamma_multiply(0.35) });
         let p = line(ui, pos2(r.left() + 20., 62.), Align2::LEFT_CENTER, &self.path, font("mono", 15.), acc(), r.width() * 0.4);
         let qr = Rect::from_min_max(pos2(p.right() + 12., 48.), pos2(r.right(), 76.));
         let id = ui.scope_id().with("cerca");
@@ -1491,8 +1549,9 @@ impl App {
             let g = ui.painter().layout_no_wrap(v.name.into(), font("testo", 15.), Color32::PLACEHOLDER);
             let t = Rect::from_min_size(pos2(n.right() + 5., 100. - g.size().y / 2.), g.size());
             let (h, c) = self.button(ui, n.union(t).expand(5.), v.key, "");
+            if on && vetro { ui.painter().rect_filled(self.scivola(ui, "sezione", Rect::from_min_max(pos2(x - 9., 88.), pos2(t.right() + 9., 112.))), 12, bianco(0.18)); }
             ui.painter().galley(t.min, g, if on { fg() } else { c });
-            if on {
+            if on && !vetro {
                 ui.painter().rect_filled(Rect::from_min_max(pos2(x, 116.), pos2(t.right(), 118.)), 0, acc());
             }
             if h { hit = Some(v.key) }
@@ -1503,7 +1562,7 @@ impl App {
             let g = ui.painter().layout_no_wrap("sign in with apple".into(), font("testo", 15.), fg());
             let b = Rect::from_min_size(pos2(x, 85.), g.size() + vec2(24., 10.));
             let (h, c) = self.button(ui, b, "accedi", "");
-            ui.painter().rect_filled(b, 5, if c == acc() { acc() } else { pieno() });
+            ui.painter().rect_filled(b, if vetro { 15 } else { 5 }, if vetro { bianco(if c == acc() { 0.34 } else { 0.22 }) } else if c == acc() { acc() } else { pieno() });
             ui.painter().galley(b.min + vec2(12., 5.), g, fg());
             if h { self.remote.engine.login() }
         }
@@ -1530,7 +1589,9 @@ impl App {
                 let d = &self.rows[i];
                 let now = d.song && !d.name.is_empty() && (d.play == self.now.play || (d.name == self.now.name && d.sub == self.now.sub));
                 let p = ui.painter();
-                if i == self.sel {
+                if vetro && (i == self.sel || resp.hovered()) {
+                    p.rect_filled(rr.shrink2(vec2(5., 1.)), 13, bianco(if i == self.sel { 0.15 } else { 0.06 }));
+                } else if i == self.sel {
                     sfuma(p, rr, &[medio().gamma_multiply(0.24), pieno().gamma_multiply(0.26), pieno().gamma_multiply(0.08)]);
                     p.rect_filled(Rect::from_min_size(rr.min, vec2(3., ROW)), 0, caldo());
                 } else if resp.hovered() {
@@ -1538,7 +1599,12 @@ impl App {
                 }
                 if now && self.dur > 0. { // la riga si riempie col brano
                     let w = rr.width() * (self.pos / self.dur).clamp(0., 1.) as f32;
-                    sfuma(p, Rect::from_min_size(pos2(rr.left(), rr.bottom() - 2.), vec2(w, 2.)), &[pieno(), medio(), caldo()]);
+                    if vetro {
+                        let b = Rect::from_min_max(pos2(rr.left() + 18., rr.bottom() - 5.), pos2(rr.right() - 18., rr.bottom() - 2.5));
+                        p.rect_filled(b.with_max_x(b.left() + b.width() * w / rr.width()), 2, bianco(0.75));
+                    } else {
+                        sfuma(p, Rect::from_min_size(pos2(rr.left(), rr.bottom() - 2.), vec2(w, 2.)), &[pieno(), medio(), caldo()]);
+                    }
                 }
                 let (y, w) = (rr.center().y, rr.width() - 14. - 38. - 90.);
                 let x = rr.left() + 14.;
@@ -1647,7 +1713,8 @@ impl eframe::App for App {
         self.nudo = rest || atto.is_some() || posa.is_some();
         let stelle = atto.as_ref().map_or(self.dove == Dove::Galassia, |a| a.cielo.is_some());
         self.a_cielo = stelle;
-        let tinge = self.tinge(ui.ctx(), atto.as_ref().map_or(self.prefs.tema, |a| a.tema));
+        let quale = atto.as_ref().map_or(self.prefs.tema, |a| a.tema);
+        let tinge = self.tinge(ui.ctx(), quale) | transition(&mut self.vetroso, quale == tema::VETRO, 0.45);
         let expanded = self.wide || self.nudo || stelle;
         let wide_moving = transition(&mut self.regia.wide_mix, expanded, 0.45);
         let real_moving = transition(&mut self.regia.real_mix, self.real, 0.3);
@@ -1673,6 +1740,20 @@ impl eframe::App for App {
             self.time += dt * giri;
             if self.nastro.mano.is_none() && gira { self.nastro.disco = (self.nastro.disco + dt * giri * nastro::DISCO) % std::f32::consts::TAU; }
         }
+        // i testi di vetro: nella galassia sempre, a tutta finestra solo col loro tema
+        let cantano = self.versi_si && !self.versi.is_empty() && atto.is_none() && posa.is_none() && (stelle || self.vetro() && (self.wide || self.nudo));
+        // la cartolina non ha né testi né lastre: valgono zero per i suoi fotogrammi, poi tutto riprende da dov'era
+        let com_era = posa.is_some().then_some((self.liquido.presenza, self.liquido.posto, self.veste));
+        let entra = if com_era.is_some() {
+            (self.liquido.presenza, self.liquido.posto, self.veste) = (0., 0., 0.);
+            false
+        } else {
+            // mentre arriva il testo della canzone nuova la galassia non si muove
+            let aspetta = self.versi_si && self.versi.is_empty() && self.testi_at.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+            transition(&mut self.liquido.presenza, cantano, if cantano { 0.6 } else { 0.16 })
+                | (!aspetta && transition(&mut self.liquido.posto, cantano, 0.6))
+                | transition(&mut self.veste, !self.nudo, 0.35)
+        };
         let area = Rect::from_min_max(pos2(0., 40.), pos2(s.right(), s.bottom() - 208.));
         let guida = self.dove == Dove::Galassia && atto.is_none() && posa.is_none() && self.guida(ui, area, s, dt);
         if stelle && moving && !guida && atto.is_none() { self.cielo.vista.giro += dt * 0.035 * self.nastro.giri.min(1.5); }
@@ -1697,8 +1778,9 @@ impl eframe::App for App {
             mouse: self.mouse.into(), click: self.click, cov: [cov.left() * ppp, cov.top() * ppp, cov.width() * ppp], time: self.time,
             change: if self.still { 1. } else { ch }, prog: if self.dur > 0. { (self.pos / self.dur) as f32 } else { 0. }, real, wide,
             mode: if stelle { 0. } else { scena as f32 }, boost, boot: if self.still { 1. } else { boot },
-            scale: ppp, wave: if self.still { 1. } else { wave }, has: if self.has_art && !stelle { 1. } else { 0. }, list: col * ppp * (1. - wide),
+            vetro: if stelle { 0. } else { self.vetroso }, scale: ppp, wave: if self.still { 1. } else { wave }, has: if self.has_art && !stelle { 1. } else { 0. }, list: col * ppp * (1. - wide),
         };
+        if let Some(gl) = &gl { self.lente.misura(gl, [(s.width() * ppp).round() as i32, (s.height() * ppp).round() as i32]); }
         let g = self.gfx;
         ui.painter().add(egui::PaintCallback {
             rect: s,
@@ -1708,12 +1790,23 @@ impl eframe::App for App {
             })),
         });
 
+        if stelle { self.carta(ui, s, &vista, self.nudo); }
+        let deck = Rect::from_min_max(pos2(m, small.bottom()), pos2(m + side.max(240.), s.bottom() - 22.));
+        let wdeck = Rect::from_min_max(pos2(48., 0.), pos2(s.right() - 48., s.bottom() - 22.));
+        let comandi = Rect::from_min_max(deck.min.lerp(wdeck.min, wide), deck.max.lerp(wdeck.max, wide));
+        let lastra = self.lastra_comandi(ui, comandi, wide);
+        let destra = Rect::from_min_max(pos2(col + 34., 0.), s.right_bottom() - vec2(24., 0.));
+        let vetro = self.vetroso * self.veste > 0.;
+        if vetro || self.liquido.presenza > 0. { self.copia(ui.painter()); }
+        if vetro {
+            self.lastre(ui, s, lastra, Rect::from_min_max(pos2(destra.left() - 16., 42.), pos2(destra.right() + 8., s.bottom() - 12.)), wide);
+            self.copia(ui.painter()); // pulsanti e cursori vedono anche le lastre
+        }
         if self.nudo {
             if posa.is_none() { ui.ctx().set_cursor_icon(egui::CursorIcon::None); }
         } else {
             self.bar(ui, s.width());
         }
-        if stelle { self.carta(ui, s, &vista, self.nudo); }
         if !stelle && atto.is_none() {
             let hit = if self.wide { area } else { small };
             let c = ui.interact(hit, ui.scope_id().with("copertina"), Sense::click_and_drag());
@@ -1729,15 +1822,22 @@ impl eframe::App for App {
                 ui.ctx().set_cursor_icon(if self.nastro.mano.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
             }
         }
-        let deck = Rect::from_min_max(pos2(m, small.bottom()), pos2(m + side.max(240.), s.bottom() - 22.));
-        let wdeck = Rect::from_min_max(pos2(48., 0.), pos2(s.right() - 48., s.bottom() - 22.));
+        let mut scorre = false;
+        if self.liquido.presenza > 0. {
+            let k = self.liquido.morbida() * if stelle { 1. } else { wide };
+            let sotto = egui::lerp(s.bottom() - 250.0..=lastra.top(), liscio(self.veste));
+            let posto = if stelle { Rect::from_min_max(pos2(s.width() * 0.565, 46.), pos2(s.width() * 0.96, sotto - 6.)) } else { Self::posto_testi(s, sotto) };
+            scorre = self.parole_liquide(ui, posto.translate(vec2(if self.still { 0. } else { 40. * (1. - k) }, 0.)), k, dt);
+        } else {
+            self.liquido.sopra = None;
+        }
         if posa.is_some() {
             self.firma(ui, s);
         } else {
-            self.deck(ui, Rect::from_min_max(deck.min.lerp(wdeck.min, wide), deck.max.lerp(wdeck.max, wide)), wide);
+            self.deck(ui, comandi, wide);
         }
         if wide < 0.02 {
-            let r = Rect::from_min_max(pos2(col + 34., 0.), s.right_bottom() - vec2(24., 0.));
+            let r = destra;
             match self.dove {
                 Dove::Impostazioni => self.impostazioni(ui, r),
                 Dove::Scatola => self.scatola_nera(ui, r),
@@ -1745,7 +1845,7 @@ impl eframe::App for App {
             }
             if self.dove == Dove::Impostazioni && self.imp.riga == impostazioni::RIGA_TESTI { // anteprima della grandezza
                 let c = small.center();
-                ui.painter().rect_filled(Rect::from_center_size(c, vec2(small.width(), 92. * self.prefs.testi)), 0, buio(0.82));
+                self.fondale(ui.painter(), Rect::from_center_size(c, vec2(small.width(), 92. * self.prefs.testi)), 24., Pasta::Barra, (0, 0.82), 1.);
                 line(ui, c, Align2::CENTER_CENTER, "this is how they read", font("titolo", 44. * self.prefs.testi), fg(), small.width() - 20.);
             }
         }
@@ -1779,6 +1879,7 @@ impl eframe::App for App {
             if n == 0 { self.scatta(ui.ctx(), tx); }
             ui.ctx().request_repaint();
         }
+        if let Some(c) = com_era { (self.liquido.presenza, self.liquido.posto, self.veste) = c; }
 
         for (path, tx) in self.shots.drain(..) {
             crate::foto(ui.ctx(), path, tx);
@@ -1792,6 +1893,12 @@ impl eframe::App for App {
         }
         if moving || wide_moving || real_moving || tinge || guida || self.mouse != target {
             ui.ctx().request_repaint_after(self.passo());
+        }
+        if scorre || entra { ui.ctx().request_repaint_after(Duration::from_millis(16)); } // le molle vogliono 60 fotogrammi
+        // con le animazioni ridotte nessun altro chiede il fotogramma della parola dopo
+        if self.still && self.versi_si && (self.playing || self.nastro.frena) && (self.wide || self.nudo || stelle) && let Some(t) = self.liquido.prossimo(self.adesso()) {
+            let fra = (t - self.adesso()) / f64::from(self.nastro.giri.max(0.1));
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(fra.clamp(0.016, 5.) + 0.004));
         }
         self.store.flush();
     }
