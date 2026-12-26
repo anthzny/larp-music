@@ -1,6 +1,7 @@
 //! larp-music: Apple Music con una finestra nativa disegnata dalla scheda video.
 #![recursion_limit = "256"] // il JSON delle prove è lungo
 mod app;
+mod artista;
 mod dati;
 mod engine;
 mod galassia;

@@ -44,7 +44,7 @@ impl Gruppo {
 }
 
 /// Il primo artista di una collaborazione.
-fn principale(sub: &str) -> &str {
+pub fn principale(sub: &str) -> &str {
     let sub = sub.trim();
     let b = sub.to_ascii_lowercase(); // stessi indici di byte dell'originale
     let mut fine = [", ", " & ", " ft."].iter().filter_map(|t| b.find(t)).min().unwrap_or(sub.len());

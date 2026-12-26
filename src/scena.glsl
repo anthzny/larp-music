@@ -3,6 +3,7 @@ uniform vec2 u_org, u_res, u_mouse, u_click;
 uniform vec3 u_cov;                 // angolo in alto a sinistra e lato, in pixel
 uniform float u_time, u_change, u_prog, u_real, u_wide, u_scale, u_wave, u_has, u_list;
 uniform float u_mode, u_boost, u_boot, u_pioggia, u_faville, u_giro, u_vetro;
+uniform float u_ritratto, u_barra; // volto dell'artista; buio sotto alla barra in alto
 uniform vec3 u_tinte[6];
 #define OMBRA u_tinte[0]
 #define BASE u_tinte[1]
@@ -42,10 +43,12 @@ float scintille(vec2 p) { // tre strati di faville che salgono ondeggiando
     float s = (70. + 55. * n) * u_scale;
     vec2 g = p / s + vec2(n * 7.3, u_time * (.20 + .09 * n));
     vec2 cell = floor(g);
-    float h = hash(cell + n * 31.), life = .5 + .5 * sin(u_time * (.8 + 2. * h) + h * 40.);
+    float h = hash(cell + n * 31.);
+    if (h < .62) continue; // cella senza favilla
+    float life = .5 + .5 * sin(u_time * (.8 + 2. * h) + h * 40.);
     vec2 at = vec2(.5 + .28 * sin(u_time * .7 + h * 30.), .25 + .5 * hash(cell + 5.));
     float d = length(fract(g) - at) * s / u_scale;
-    v += step(.62, h) * life * (exp(-d * d / (2.4 + 2.2 * n)) + .26 * exp(-d / (6. + 3. * n)));
+    v += life * (exp(-d * d / (2.4 + 2.2 * n)) + .26 * exp(-d / (6. + 3. * n)));
   }
   return v;
 }
@@ -64,7 +67,8 @@ vec3 flusso(vec2 v) {
       k = vec3(0.);
       for (int j = 0; j < 4; j++) {
         vec2 z = 1. - abs(1. - mod(w + .055 * vec2(float(j & 1) * 2. - 1., float(j >> 1) * 2. - 1.), 2.)); // a specchio: niente bordi
-        k += mix(textureLod(u_prev, z, 6.).rgb, textureLod(u_art, z, 6.).rgb, u_change) * .25;
+        vec3 ora = textureLod(u_art, z, 6.).rgb;
+        k += (u_change < 1. ? mix(textureLod(u_prev, z, 6.).rgb, ora, u_change) : ora) * .25;
       }
     } else {
       float l = .5 + .5 * sin(w.x * 5. + w.y * 3. + i * 2.);
@@ -83,19 +87,23 @@ vec3 sfondo(vec2 p, vec2 q) {
   float h = hash(vec2(cell.x, 3.)), sp = 2. + 5. * h;
   float y = fract((cell.y - u_time * sp) / (26. + 30. * h) + h * 9.);
   float trail = pow(y, 7.) * step(.45, hash(vec2(cell.x, 11.)));
-  vec3 c = brace(trail * .85) * glyph(rune(cell, 3.), f) * trail * .55 * u_pioggia * (u_mode > 3.5 ? 1. - .8 * u_wide : u_mode < 2.5 ? 1. - u_wide : 1.);
+  float destra = smoothstep(u_list, u_list + 90. * u_scale, p.x) * step(1., u_list);
+  // niente pioggia dietro all'elenco: le righe si leggono
+  float piove = trail * .55 * u_pioggia * (u_mode > 3.5 ? 1. - .8 * u_wide : u_mode < 2.5 ? 1. - u_wide : 1.) * (1. - destra * (1. - u_vetro));
+  vec3 c = vec3(0.);
+  if (piove > .001) c = brace(trail * .85) * glyph(rune(cell, 3.), f) * piove;
   // alone della copertina, molto sfocata
-  float d = length(max(abs(q - .5) - .5, 0.));
+  // attorno a un volto l'alone parte da dove il volto si scioglie, e resta più basso
+  float d = length(max(abs(q - mix(vec2(.5), vec2(.36, .34), u_ritratto)) - mix(vec2(.5), vec2(.30, .22), u_ritratto), 0.));
   vec3 a = textureLod(u_art, clamp(q, .08, .92), 6.).rgb;
   float al = lum(a);
   vec3 alone = mix(mix(BASE, MEDIO, .62) * .74, BASE * .84, smoothstep(0., .40, d)); // caldo vicino, freddo lontano
-  c += mix(alone * (al * 1.2 + .15), a * alone * 1.6, .25) * exp(-d * 4.2) * .44 * u_has * (1. - .7 * u_vetro);
+  c += mix(alone * (al * 1.2 + .15), a * alone * 1.6, .25) * exp(-d * 4.2) * mix(.44, .30, u_ritratto) * u_has * (1. - .7 * u_vetro);
   // orizzonte di brace dietro al titolo, a tutta finestra
   vec2 h2 = p / u_res - vec2(.5, .60);
-  c += mix(mix(MEDIO, CALDO, .40) * vec3(1., .85, .60), MEDIO * .82, smoothstep(0., .5, abs(h2.x))) * exp(-h2.y * h2.y * 60. - h2.x * h2.x * 5.) * .50 * u_wide * u_has * (1. - u_vetro);
+  if (u_wide > 0. && u_vetro < 1.) c += mix(mix(MEDIO, CALDO, .40) * vec3(1., .85, .60), MEDIO * .82, smoothstep(0., .5, abs(h2.x))) * exp(-h2.y * h2.y * 60. - h2.x * h2.x * 5.) * .50 * u_wide * u_has * (1. - u_vetro);
   float su = smoothstep(.05, 1., p.y / u_res.y);
   if (u_faville > 0.) c += mix(mix(MEDIO, CALDO, .25), CALDO, su) * scintille(p) * (.55 + .45 * su) * 1.9 * u_faville;
-  float destra = smoothstep(u_list, u_list + 90. * u_scale, p.x) * step(1., u_list);
   float comandi = (1. - destra) * smoothstep(0., .06, q.y - 1.);
   c *= mix((1. - .78 * destra) * (1. - .60 * comandi), .85, u_vetro);
   if (u_vetro > 0.) c += flusso((p - .5 * u_res) / u_res.y) * u_vetro;
@@ -103,13 +111,14 @@ vec3 sfondo(vec2 p, vec2 q) {
 }
 
 vec3 copertina(vec2 q) {
-  float n = mix(76., 132., u_wide);
+  float n = mix(mix(76., 132., u_wide), u_cov.z / (6.2 * u_scale), u_ritratto);
   vec2 cell = floor(q * n), f = fract(q * n), uv = (cell + .5) / n;
   float lod = max(0., log2(float(textureSize(u_art, 0).x) / n));
   float dep = lum(textureLod(u_art, uv, lod + 1.).rgb);
   uv = clamp(uv - u_mouse * (dep - .4) * .05, .002, .998);
   float r = hash(cell), dist = length(uv - .5) * 1.25 + r * .22, front = u_change * 1.35;
-  vec3 col = mix(textureLod(u_prev, uv, lod).rgb, textureLod(u_art, uv, lod).rgb, step(dist, front));
+  vec3 col = textureLod(u_art, uv, lod).rgb;
+  if (u_change < 1.) col = mix(textureLod(u_prev, uv, lod).rgb, col, step(dist, front));
   float edge = (1. - smoothstep(0., .16, abs(dist - front))) * step(u_change, .999);
   float l = pow(smoothstep(.03, .86, lum(col)), .72);
   float largo = lum(textureLod(u_art, uv, lod + 3.5).rgb);
@@ -120,6 +129,7 @@ vec3 copertina(vec2 q) {
   vec3 out_ = known > .5
     ? tint * glyph(ramp(l + ring * .3), f) + tint * l * .16 + bagliore
     : mix(BASE, CALDO, clamp(edge + ring, 0., 1.)) * glyph(rune(cell, 9.), f) * (.30 + edge * 1.2 + ring);
+  if (u_real <= 0.) return out_;
   // versione vera, con gli stessi bordi in movimento
   vec2 e = q - u_mouse * (dep - .4) * .015;
   vec3 real = mix(texture(u_prev, e).rgb, texture(u_art, e).rgb, step(dist, front));
@@ -177,8 +187,11 @@ void main() {
   float giro = 22. * u_scale / u_cov.z;
   vec2 ang = abs(t - .5) - .5 + giro;
   float tondo = mix(1., clamp(.5 - (length(max(ang, 0.)) + min(max(ang.x, ang.y), 0.) - giro) * u_cov.z, 0., 1.), u_vetro * (1. - u_wide));
+  // il volto dell'artista si scioglie nel buio prima delle canzoni e del nome
+  float resta = mix(1., (1. - smoothstep(.62, .90, q.x)) * (1. - smoothstep(.42, .66, q.y)) * smoothstep(.02, .20, q.y), u_ritratto);
+  tondo *= resta;
   vec3 fuori = col;
-  if (b.x * b.y > 0. && u_has > 0. && u_mode < 2.5) {
+  if (resta > .002 && b.x * b.y > 0. && u_has > 0. && u_mode < 2.5) {
     // Strappi per fascia: un solo impulso in dissolvenza, limitato alla copertina.
     float shock = pow(1. - u_change, 2.);
     vec2 shard = floor(t * vec2(9., 18.));
@@ -205,6 +218,7 @@ void main() {
   vec2 v = p / u_res - .5;
   col *= 1. - dot(v, v) * .55;
   col *= 1. - u_wide * .90 * (1. - .75 * u_vetro) * smoothstep(.46, .80, p.y / u_res.y);
+  col *= 1. - .82 * u_barra * (1. - u_vetro) * (1. - smoothstep(18. * u_scale, 96. * u_scale, p.y));
   col += (hash(gl_FragCoord.xy) - .5) / 255.;
   // Accensione catodica solo sullo sfondo: i controlli egui restano disponibili.
   float aperture = smoothstep(0., .85, u_boot);

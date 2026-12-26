@@ -13,6 +13,7 @@
 ## What it does that a normal player doesn't
 
 - **Galaxy** (`u`): your music as 3D stars grouped by artist. Drag to turn, scroll to zoom, click a star to play it. The queue goes on with the nearest stars and draws a constellation.
+- **Artist pages** (`a`, or search a name with `/`): the face drawn in characters, the top songs, and the whole career on one time axis, where album bars are as tall as their track count. Hop to similar artists and `esc` walks back the way you came.
 - **Tape** (`<` `>`, `0` to reset): speed from 0.5 to 1.5 with pitch following it. Slowed and nightcore, live.
 - **Turntable brake**: pause slows the record down to a stop, play spins it back up. In the full-window vinyl scene you can hold and drag the record with the mouse.
 - **A-B loop** (`o`, or drag on the progress bar with the right button).
@@ -58,6 +59,7 @@ A hidden Chrome opens the official music.apple.com page and the app drives the M
 | `src/engine.rs`, `engine.js` | Chrome control and the code that runs in the page |
 | `src/app.rs`, `src/app/` | interface (egui) and the newer features |
 | `src/gfx.rs`, `src/vetro.rs`, `src/*.glsl` | scenes, glass and shaders |
+| `src/artista.rs`, `src/app/artista.rs` | artist data and page |
 | `src/galassia.rs`, `src/scatola.rs`, `src/tema.rs` | galaxy, listening stats, themes |
 
 ## Tests
@@ -68,7 +70,7 @@ Run them one at a time, they are heavy. The last two need `xvfb-run`, `xdotool` 
 cargo test --release
 node prova/motore.mjs
 node prova/prova.mjs /tmp/larp sola
-node prova/novita.mjs /tmp/larp suono    # then: vista, vetro
+node prova/novita.mjs /tmp/larp suono    # then: vista, vetro, artista
 ```
 
 ## License

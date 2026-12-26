@@ -1,11 +1,11 @@
 // Prova le novità con mouse e tastiera veri su uno schermo finto. Senza account: anteprime da 90 secondi.
-// uso: node prova/novita.mjs <cartella> [suono|vista|vetro]   (senza gruppo li fa uno dopo l'altro: insieme scaldano troppo il PC)
+// uso: node prova/novita.mjs <cartella> [suono|vista|vetro|artista]   (senza gruppo li fa uno dopo l'altro: insieme scaldano troppo il PC)
 import { spawn, execFileSync, execSync } from 'node:child_process';
 import { mkdirSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 const [radice, gruppo] = process.argv.slice(2);
 if (!gruppo) {
-  const esiti = []; for (const g of ['suono', 'vista', 'vetro']) esiti.push(await new Promise(r => spawn('node', [process.argv[1], radice, g], { stdio: 'inherit' }).on('exit', r)));
+  const esiti = []; for (const g of ['suono', 'vista', 'vetro', 'artista']) esiti.push(await new Promise(r => spawn('node', [process.argv[1], radice, g], { stdio: 'inherit' }).on('exit', r)));
   process.exit(esiti.some(Boolean) ? 1 : 0);
 }
 const out = `${radice}/${gruppo}`, data = out + '/dati', sock = out + '/s.sock', sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -33,7 +33,7 @@ async function run(fn, chiudi = true) {
 const suona = async q => { await cmd('cerca:' + q); await until(s => s.percorso === '~/search' && s.righe > 5); await cmd('tasto:invio'); return until(s => s.suona && s.pos > 1 && s.copertina && s.info.length, 12000); };
 
 if (gruppo === 'suono') await run(async fine => {
-  let s = await suona('daft punk'); check('suona', s, s?.brano);
+  let s = await suona('one more time'); check('suona', s, s?.brano);
   // nastro
   await cmd('comando:tape 0.8'); s = await until(s => quasi(s.passo, .8, .001), 2000); check('nastro: arriva all’elemento audio, intonazione libera', s && !s.tono, s?.passo);
   await sleep(300); let a = await st(), t = performance.now(); await sleep(4000); let b = await st(); const v = (b.ora - a.ora) / ((performance.now() - t) / 1000);
@@ -77,7 +77,7 @@ if (gruppo === 'suono') await run(async fine => {
 if (gruppo === 'vista') {
   let salvate;
   await run(async () => {
-    let s = await suona('daft punk'); check('suona', s, s?.brano);
+    let s = await suona('one more time'); check('suona', s, s?.brano);
     // condividere: il link deve essere davvero negli appunti
     const appunti = () => execFileSync('python3', ['-c', "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk, Gdk; print(Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text())"], { env: { ...process.env, DISPLAY: schermo[0], XAUTHORITY: schermo[1], GDK_BACKEND: 'x11' }, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
     const mio = 'https://music.apple.com/it/song/' + s.info.find(i => i[0] === 'catalog')[1];
@@ -129,7 +129,7 @@ if (gruppo === 'vista') {
   });
 }
 if (gruppo === 'vetro') await run(async () => {
-  let s = await suona('daft punk'), t = 1, parole = 0; check('suona', s, s?.brano);
+  let s = await suona('one more time'), t = 1, parole = 0; check('suona', s, s?.brano);
   // un testo inventato, con le sillabe a tempo e una pausa in mezzo
   const frasi = ['Lights go down on the edge of town', 'I can hear the city breathing slow', 'Every window holds a different sound', 'And the night is letting go', 'We were running through the static', '', 'Hold on to the glow', 'Even when the signal fades', 'Turn it up and let it show', 'All the colours that we made', 'Falling like a satellite', 'Drawing circles in the rain'];
   const ttml = '<tt><body><div>' + frasi.map(f => { if (!f) { t += 8; return ''; } const da = t, w = f.split(' ').map(p => { const a = t; t += .3; parole++; return `<span begin="${a.toFixed(2)}" end="${t.toFixed(2)}">${p}</span>`; }).join(' '); t += .5; return `<p begin="${da.toFixed(2)}" end="${(t - .5).toFixed(2)}">${w}</p>`; }).join('') + '</div></body></tt>';
@@ -155,5 +155,43 @@ if (gruppo === 'vetro') await run(async () => {
   // il resto dell'interfaccia
   await cmd('tasto:x'); await sleep(2200); await foto('scatola'); await cmd('tasto:esc'); await cmd('bomba:7.5'); await sleep(350); await foto('conto'); check('autodistruzione: z annulla', (await st('tasto:z')).manca == null);
   await cmd('tasto:?'); await sleep(500); await foto('tasti'); await cmd('tasto:esc'); await cmd('comando:theme ember'); check('si torna indietro', await until(s => s.vetro === 0 && s.tema === 'ember', 2500));
+});
+if (gruppo === 'artista') await run(async () => {
+  const pagina = (n, ms = 12000) => until(s => s.pagina?.si_vede && s.pagina.pronta && (!n || s.pagina.nome.toLowerCase() === n), ms), tasti = async (t, n) => { for (let i = 0; i < n; i++) await cmd('tasto:' + t); };
+  let s = await suona('one more time'); check('suona', s, s?.brano); const brano = s.brano;
+  // cercarlo: con il nome esatto l'invio apre la sua pagina
+  await cmd('cerca:daft punk'); s = await until(s => s.percorso === '~/search' && s.prima?.[0] === 'Daft Punk' && !s.prima[1]); check('ricerca: l’artista è in cima', s, s?.prima?.[0]); await sleep(900); await foto('ricerca');
+  await cmd('tasto:invio'); s = await pagina('daft punk'); check('pagina: si apre', s && s.pagina.brani >= 10 && s.pagina.dischi >= 5 && s.pagina.simili > 3, JSON.stringify(s?.pagina)); check('pagina: il percorso dice dove si è', s?.percorso === '~/artists/Daft Punk', s?.percorso);
+  check('pagina: la musica continua', s?.suona && s.brano === brano); check('pagina: arriva il volto', await until(s => s.pagina.volto && s.volto === 1, 6000)); await sleep(900); await foto('pagina');
+  const id = s.pagina.id; check('pagina: resta sul disco', existsSync(`${data}/artisti/${id}.json`) && existsSync(`${data}/artisti/${id}.jpg`));
+  // le frecce: canzoni, simili, dischi, e da capo
+  await cmd('tasto:G'); s = await st(); check('tasti: G va ai dischi', s.pagina.fuoco === 'Dischi', s.pagina.fuoco); const recente = s.pagina.disco, pos = s.pos;
+  await tasti('sinistra', 3); s = await st(); check('tasti: a sinistra si torna indietro negli anni', s.pagina.disco[1] < recente[1] && s.pos >= pos - .5, `${recente[1]} → ${s.pagina.disco[1]}`); await sleep(500); await foto('disco');
+  await cmd('tasto:giu'); check('tasti: dopo i dischi si ricomincia', (await st()).pagina.fuoco === 'Brani'); await cmd('tasto:su'); check('tasti: e viceversa', (await st()).pagina.fuoco === 'Dischi');
+  // un disco e ritorno, tutto dov'era
+  const disco = (await st()).pagina.disco; await cmd('tasto:invio'); s = await until(s => !s.pagina && s.righe > 0 && s.prima?.[1]); check('disco: si apre', s, s?.percorso); await foto('album');
+  await cmd('tasto:esc'); s = await pagina('daft punk', 1500); check('disco: esc torna allo stesso punto', s && s.pagina.fuoco === 'Dischi' && s.pagina.disco[0] === disco[0], JSON.stringify(s?.pagina.disco));
+  // da un artista all'altro
+  await cmd('tasto:su'); await cmd('tasto:destra'); s = await st(); const vicino = s.pagina.simile; check('simili: si scelgono con le frecce', s.pagina.fuoco === 'Simili', vicino);
+  await cmd('tasto:invio'); s = await pagina(vicino.toLowerCase()); check('simili: si salta alla pagina', s && s.percorso === `~/artists/Daft Punk/${vicino}`, s?.percorso); await until(s => s.pagina?.volto != null, 6000); await sleep(900); await foto('vicino');
+  const t = performance.now(); await cmd('tasto:esc'); s = await pagina('daft punk', 1500); check('indietro è immediato', s && performance.now() - t < 250, `${(performance.now() - t).toFixed(0)} ms`);
+  // le altre schermate e ritorno
+  await cmd('tasto:f'); s = await st(); check('f: tutta finestra', s.largo && !s.pagina.si_vede); await cmd('tasto:f'); check('f: ritorno', (await st()).pagina.si_vede);
+  await cmd('tasto:x'); check('scatola nera', (await st()).dove === 'Scatola'); await cmd('tasto:esc'); check('scatola nera: ritorno', (await st()).pagina?.si_vede);
+  await cmd('tasto:u'); s = await st(); check('galassia dalla pagina', s.dove === 'Galassia' && s.stelle > 0, s.stelle); await sleep(1500); await foto('galassia'); await cmd('tasto:esc'); check('galassia: ritorno', (await st()).pagina?.si_vede);
+  // una canzone sua
+  await cmd('tasto:g'); await tasti('giu', 2); const prima = (await st()).brano; await cmd('tasto:invio'); s = await until(s => s.suona && s.brano !== prima && s.pos > .3); check('canzone: invio la suona e la pagina resta', s?.pagina?.si_vede, s?.brano);
+  const m = s.brano; await cmd('tasto:n'); check('canzone: poi viene la prossima della pagina', await until(s => s.suona && s.brano !== m && s.pagina?.si_vede));
+  // col mouse: un disco sull'asse, e il nome sotto al titolo
+  await sleep(600); x('mousemove', 300, 640); await sleep(200); let preso = 0; for (let a = 60; a < 1140 && !preso; a += 12) { x('mousemove', a, 640); await sleep(30); x('click', 1); await sleep(60); preso = !(await st()).pagina?.si_vede && a; } check('mouse: un clic sull’asse apre il disco', preso, preso);
+  await until(s => s.righe > 0 && s.prima?.[1]); await cmd('tasto:esc'); await pagina('daft punk', 1500); await cmd('tasto:esc'); s = await until(s => s.percorso === '~/search'); check('esc: si torna alla ricerca', s && !s.pagina, s?.percorso);
+  await sleep(500); await clic(50, 569); s = await pagina(); check('mouse: il nome sotto al titolo apre chi suona', s, s?.pagina.nome); await cmd('tasto:esc');
+  await cmd('cerca:one more time'); s = await until(s => s.percorso === '~/search' && s.righe > 5 && s.registro.at(-1).includes('one more time')); await sleep(300); await cmd('tasto:giu'); await cmd('tasto:a'); s = await pagina(); check('a: apre l’artista della riga', s && s.percorso.startsWith('~/artists/'), s?.percorso);
+  // casi difficili
+  await cmd('comando:artist thasup'); s = await pagina('thasup'); check('senza album: mostra dove è ospite', s && s.pagina.brani > 5, s?.pagina.dischi); await sleep(700); await foto('senza-album');
+  const p = (await st()).percorso; await cmd('comando:artist zzqxjw vvkq'); s = await until(s => s.registro.some(t => t.startsWith('no artist called')), 5000); check('nome inventato: lo dice e non si muove', s && s.percorso === p, (await st()).percorso);
+  // leggera: in pausa non disegna niente
+  await cmd('tasto:spazio'); await sleep(3500); const f = (await st()).fotogrammi; await sleep(3000); const g = (await st()).fotogrammi; check('in pausa la pagina è ferma', g - f <= 3, `${g - f} fotogrammi in 3 s`);
+  await cmd('comando:theme glass'); await until(s => s.vetro === 1, 2500); await sleep(700); await foto('vetro');
 });
 process.exit(bad ? 1 : 0);

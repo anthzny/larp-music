@@ -1,4 +1,5 @@
 //! Interfaccia.
+use crate::artista::Artista;
 use crate::dati::{Row, Store, rows, tempo};
 use crate::gfx::{Gfx, Params};
 use crate::scatola::{Conti, Scatola};
@@ -11,22 +12,26 @@ use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, S
 use eframe::{egui_glow, glow};
 use eframe::glow::HasContext as _;
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+mod artista;
 mod cielo;
 mod impostazioni;
 mod lastre;
 mod liquido;
 mod nastro;
 mod nera;
+mod immagini;
 mod tessere;
 mod vetrina;
 
+use artista::Pagina;
+use immagini::Per;
 use impostazioni::{Pannello, Prefs};
 use liquido::liscio;
 use lastre::{Pasta, bianco};
@@ -63,19 +68,30 @@ enum Want {
     Info(String),
     Testi { id: String, cat: String, parole: bool },
     Cielo { off: usize, acc: Vec<Row> },
+    Artista { id: String },
+    Autori,       // di chi è la riga da cui si è aperta la pagina
+    Nome(String), // artista cercato per nome dal terminale
 }
 
 enum Attesa {
     Cerca,
     Suona(Vec<Row>, usize, f64),
+    Artista,
+    Nome(String),
 }
 
 struct Back {
     rows: Vec<Row>,
     sel: usize,
     path: String,
+    capo: usize,
     top: f32,
+    dove: Dove,
+    pagina: Option<Pagina>,
 }
+
+/// Come si disegna una riga.
+struct Aspetto<'a> { n: usize, scelta: bool, sopra: bool, k: f32, secondo: &'a str, mini: Option<egui::TextureId>, stretta: bool }
 
 pub fn art_url(u: &str, n: u32) -> String {
     let n = n.to_string();
@@ -86,6 +102,7 @@ pub struct App {
     rx: Receiver<Msg>,
     remote: Remote,
     store: Store,
+    punto: Store, // a che secondo si è: cambia di continuo, sta in un file suo
     gfx: Gfx,
     lente: Vetro,
     vetroso: f32, // 1 col tema di vetro
@@ -121,9 +138,14 @@ pub struct App {
     // elenco
     view: String,
     path: String,
+    capo: usize, // da qui comincia l'ultimo pezzo del percorso, quello scritto in grande
     rows: Vec<Row>,
     sel: usize,
     trail: Vec<Back>,
+    pagina: Option<Pagina>,
+    volto: f32, // 0 la copertina, 1 il volto dell'artista
+    autori: Vec<Row>, // artisti del brano in ascolto
+    cartella: PathBuf,
     note: String,
     top: f32,
     page: f32,
@@ -134,11 +156,20 @@ pub struct App {
     q: String,
     search_at: Option<Instant>,
     attesa: Vec<Attesa>, // chiesto prima che il lettore fosse pronto
+    spariti: HashSet<String>, // brani che Apple Music non ha più, scoperti provando a suonarli
     focus_q: bool,
+    cerca_viva: bool, // la ricerca è partita e non è ancora tornata
+    invio_dopo: bool, // invio premuto prima dei risultati
     seeking: Option<f32>,
     // scena
-    arts: (Sender<(String, Vec<u8>)>, Receiver<(String, Vec<u8>)>),
+    arts: (Sender<immagini::Arrivo>, Receiver<immagini::Arrivo>),
+    mini: HashMap<String, immagini::Mini>,
     art: String,
+    pixel_di: String, // la copertina che sta in `pixel`
+    mostrata: String, // l'immagine che sta sulla scheda video
+    immagine_at: Instant,
+    rifai: bool, // brano nuovo con la stessa copertina: si decripta su sé stessa
+    attiva: bool, // la finestra ha il fuoco
     has_art: bool,
     changed: Instant,
     clicked: Instant,
@@ -244,11 +275,21 @@ fn line(ui: &Ui, pos: Pos2, a: Align2, text: &str, f: FontId, c: Color32, w: f32
     r
 }
 
+/// La coda senza i brani spariti, da dove parte e se è ancora il brano scelto. None: da lì in poi non resta nulla.
+fn senza(mut q: Vec<Row>, start: usize, spariti: &HashSet<String>) -> Option<(Vec<Row>, usize, bool)> {
+    let c_e = |r: &Row| !spariti.contains(&r.play);
+    let uguale = q.get(start).is_some_and(c_e);
+    let i = q.iter().take(start).filter(|r| c_e(r)).count();
+    q.retain(c_e);
+    (i < q.len()).then_some((q, i, uguale))
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, data: PathBuf, remote: Remote, rx: Receiver<Msg>) -> Result<Self, String> {
         setup(&cc.egui_ctx);
         let gl = cc.gl.as_ref().ok_or("the graphics card gives no OpenGL context")?;
         let store = Store::open(data.join("memoria.json"));
+        let punto = Store::open(data.join("posizione.json"));
         let now = Instant::now();
         // finché non lo sceglie nelle impostazioni, vale quello di GNOME
         let still = store.get("quiete").as_bool().unwrap_or_else(|| std::process::Command::new("gsettings")
@@ -261,13 +302,13 @@ impl App {
         tema::metti(tinta);
         colora(&cc.egui_ctx);
         let mut a = Self {
-            rx, remote, gfx: Gfx::new(gl)?, lente: Vetro::new(gl)?, vetroso: if prefs.tema == tema::VETRO { 1. } else { 0. }, barra_x: 0., liquido: liquido::Liquido::default(), t0: now, first: None, log: VecDeque::new(), ready: false,
+            rx, remote, gfx: Gfx::new(gl)?, lente: Vetro::new(gl)?, vetroso: if prefs.tema == tema::VETRO { 1. } else { 0. }, barra_x: 0., liquido: liquido::Liquido::default(), t0: now, first: None, log: VecDeque::new(), punto, ready: false,
             auth: store.get("auth") == true, sf: "it".into(), playing: false, shuffle: false, repeat: 0, pos: 0., dur: 0.,
             vol: store.get("vol").as_f64().unwrap_or(1.) as f32, muto: false, vol_vero: 1., vol_at: None, pos_at: now,
             versi: vec![], versi_si: store.get("testi") != false, testi_at: None, info: vec![], info_id: String::new(), info_at: None, caricato: now, pixel: vec![], now: Row::default(), preview: false,
-            view: String::new(), path: "~".into(), rows: vec![], sel: 0, trail: vec![], note: "Connecting to Apple Music…".into(),
-            top: 0., page: 400., jump: None, wants: HashMap::new(), rid: 0, token: 0, q: String::new(), search_at: None, attesa: vec![],
-            focus_q: false, seeking: None, arts: channel(), art: String::new(), has_art: false, changed: now,
+            view: String::new(), path: "~".into(), capo: 0, rows: vec![], sel: 0, trail: vec![], pagina: None, volto: 0., autori: vec![], cartella: data.join("artisti"), note: "Connecting to Apple Music…".into(),
+            top: 0., page: 400., jump: None, wants: HashMap::new(), rid: 0, token: 0, q: String::new(), search_at: None, attesa: vec![], spariti: HashSet::new(),
+            focus_q: false, cerca_viva: false, invio_dopo: false, seeking: None, arts: channel(), mini: HashMap::new(), art: String::new(), pixel_di: String::new(), mostrata: String::new(), immagine_at: now, rifai: false, attiva: true, has_art: false, changed: now,
             clicked: now - Duration::from_secs(9), click: [0.5; 2], mouse: Vec2::ZERO, time: 0., last_frame: now,
             real: store.get("vera") == true, wide: false, show_log: store.get("registro") != false, still, shots: vec![], frames: 0, mosse: 0, cause: vec![], store, regia: Regia::new(),
             prefs, dove: Dove::Elenco, imp: Pannello::default(), tinta: (tinta, tinta, now), tema_album, nastro: nastro::Nastro::default(), cielo: cielo::Spazio::default(),
@@ -277,14 +318,15 @@ impl App {
         let last = a.store.rows("coda");
         if let Some(r) = last.get(a.store.get("coda_i").as_u64().unwrap_or(0) as usize) {
             a.dur = r.ms / 1000.;
-            a.pos = a.store.get("coda_t").as_f64().unwrap_or(0.);
+            a.pos = a.punto.get("t").as_f64().or(a.store.get("coda_t").as_f64()).unwrap_or(0.);
             a.set_now(r.clone());
             a.remote.resume.store(true, Relaxed);
         }
         if let Some(v) = VIEWS.iter().find(|v| a.store.get("vista") == v.key) {
             let r = a.store.rows(&format!("c:{}", v.key));
             if !r.is_empty() {
-                (a.view, a.path, a.rows, a.note) = (v.key.into(), format!("~/{}", v.name), r, String::new());
+                (a.view, a.rows, a.note) = (v.key.into(), r, String::new());
+                a.vai("~", v.name);
             }
         }
         a.regia.scheda = unsafe { gl.get_parameter_string(glow::RENDERER) }; // SAFETY: contesto corrente
@@ -327,6 +369,7 @@ impl App {
             "down" => {
                 (self.ready, self.playing) = (false, false);
                 self.wants.clear();
+                self.cerca_viva = false;
                 self.segui_ascolto();
                 self.nastro.frena = false;
                 (self.cielo.in_arrivo, self.nastro.pezzo) = (None, None);
@@ -354,6 +397,8 @@ impl App {
                     match a {
                         Attesa::Cerca => self.search(),
                         Attesa::Suona(q, i, t) => self.play_from(q, i, t),
+                        Attesa::Artista => self.carica_artista(),
+                        Attesa::Nome(n) => self.cerca_artista(n),
                     }
                 }
             }
@@ -380,6 +425,7 @@ impl App {
                 self.segui_ascolto();
             }
             "time" => self.on_time(&m),
+            "saltati" => self.saltati(&m),
             "pid" => self.regia.chrome = m["pid"].as_u64().unwrap_or(0) as u32,
             "bitrate" => self.regia.bitrate = m["v"].as_u64().unwrap_or(0),
             "net" if m["drm"] == true => self.regia.licenza = m["ms"].as_f64(),
@@ -391,6 +437,7 @@ impl App {
                 let Some((tok, want)) = self.wants.remove(&m["rid"].as_u64().unwrap_or(0)) else { return };
                 let want = match want {
                     Want::Cielo { off, acc } => return self.arriva_cielo(off, acc, &m),
+                    Want::Artista { id } => return self.risposta_artista(&id, &m),
                     w => w,
                 };
                 if let Want::Info(id) | Want::Testi { id, .. } = &want {
@@ -402,6 +449,8 @@ impl App {
                 if tok != self.token {
                     return;
                 }
+                self.cerca_viva &= !matches!(want, Want::Search { .. });
+                if matches!(want, Want::Autori) { return self.arrivano_autori(&m); }
                 if let Some(e) = m["error"].as_str() {
                     self.say(format!("error: {e}"));
                     if self.rows.is_empty() {
@@ -428,7 +477,7 @@ impl App {
         if self.playing && self.pos as u64 % 5 == 0 {
             if let Some(i) = self.store.rows("coda").iter().position(|r| r.name == self.now.name) {
                 self.store.set("coda_i", i.into());
-                self.store.set("coda_t", (self.pos as u64).into());
+                self.punto.set("t", (self.pos as u64).into());
             }
         }
     }
@@ -456,20 +505,29 @@ impl App {
                 self.show(d.as_array().into_iter().flatten().map(Row::item).collect(), false);
                 self.done("coda");
             }
-            Want::Info(_) | Want::Testi { .. } | Want::Cielo { .. } => {}
+            Want::Info(_) | Want::Testi { .. } | Want::Cielo { .. } | Want::Artista { .. } | Want::Autori => {}
+            Want::Nome(n) => self.trovato_artista(&n, rows(&d["results"]["artists"]["data"])),
             Want::Search { term, t0 } => {
-                let mut r = rows(&d["results"]["songs"]["data"]);
+                // prima gli artisti che si chiamano così, poi le canzoni
+                let mut r = crate::artista::pertinenti(rows(&d["results"]["artists"]["data"]), &term);
+                let artisti = r.len();
+                r.extend(rows(&d["results"]["songs"]["data"]));
                 for k in ["albums", "playlists"] {
                     r.extend(rows(&d["results"][k]["data"]).into_iter().take(10));
                 }
                 self.view.clear();
                 self.trail.clear();
-                self.path = "~/search".into();
+                self.pagina = None;
+                self.vai("~", "search");
                 self.say(format!("{} results for “{term}” in {} ms", r.len(), t0.elapsed().as_millis()));
                 self.show(r, false);
+                // il nome esatto di un artista apre la sua pagina, tutto il resto suona
+                let suo = self.rows.first().is_some_and(|r| r.artista() && r.name.to_lowercase() == term.to_lowercase());
+                self.sel = if suo || artisti == self.rows.len() { 0 } else { artisti };
                 if self.rows.is_empty() {
                     self.note = format!("No results for “{term}”.");
                 }
+                if std::mem::take(&mut self.invio_dopo) { self.enter(); }
             }
         }
     }
@@ -482,10 +540,11 @@ impl App {
         }
         self.info_id = id.clone();
         self.info.clear();
+        self.autori.clear();
         self.metti_versi(vec![]);
         self.testi_at = Some(Instant::now());
         let path = if id.starts_with("i.") { format!("/v1/me/library/songs/{id}/catalog") } else { format!("/v1/catalog/{}/songs/{id}", self.sf) };
-        self.ask(Want::Info(id), json!({"cmd": "api", "path": path, "params": {"include": "albums", "l": "en-GB"}}));
+        self.ask(Want::Info(id), json!({"cmd": "api", "path": path, "params": {"include": "albums,artists", "l": "en-GB"}}));
     }
 
     fn brano(&mut self, want: &Want, m: &Value) {
@@ -495,6 +554,7 @@ impl App {
         self.testi_at = None;
         match want {
             Want::Info(id) if !err => {
+                self.autori = rows(&x["relationships"]["artists"]["data"]);
                 let al = &x["relationships"]["albums"]["data"][0]["attributes"];
                 let t = |v: &Value| match v {
                     Value::String(s) => s.clone(),
@@ -566,6 +626,18 @@ impl App {
     }
 
     /* ---------- navigazione ---------- */
+    /// Il percorso: tutto tranne l'ultimo pezzo in piccolo, l'ultimo in grande.
+    fn vai(&mut self, padre: &str, nome: &str) {
+        self.path = format!("{padre}/{nome}");
+        self.capo = padre.len() + 1;
+    }
+    /// Mette da parte quello che si vede, per poterci tornare.
+    fn spingi(&mut self) {
+        let mut pagina = self.pagina.take();
+        if let Some(p) = &mut pagina { p.posa(); }
+        self.trail.push(Back { rows: std::mem::take(&mut self.rows), sel: self.sel, path: self.path.clone(), capo: self.capo, top: self.top, dove: self.dove, pagina });
+        (self.dove, self.wide) = (Dove::Elenco, false);
+    }
     fn cached(&mut self, key: &str) {
         self.token += 1;
         let r = self.store.rows(&format!("c:{key}"));
@@ -587,7 +659,8 @@ impl App {
         let same = self.view == v.key && !self.rows.is_empty() && self.trail.is_empty();
         self.view = v.key.into();
         self.dove = Dove::Elenco;
-        self.path = format!("~/{}", v.name);
+        self.vai("~", v.name);
+        self.pagina = None;
         self.trail.clear();
         self.store.set("vista", v.key.into());
         if same { self.token += 1 } else { self.cached(v.key) }
@@ -604,9 +677,10 @@ impl App {
         }
     }
     fn open(&mut self, r: Row) {
-        let old = Back { rows: std::mem::take(&mut self.rows), sel: self.sel, path: std::mem::take(&mut self.path), top: self.top };
-        self.trail.push(old);
-        self.path = format!("~/{}", r.name);
+        if r.artista() { return self.apri_artista(r, vec![]); }
+        self.spingi();
+        let padre = std::mem::take(&mut self.path);
+        self.vai(&padre, &r.name);
         let key = format!("{}{}", r.ty, r.id);
         self.cached(&key);
         if self.ready {
@@ -621,10 +695,13 @@ impl App {
         } else if let Some(b) = self.trail.pop() {
             self.token += 1;
             self.note.clear();
-            (self.rows, self.sel, self.path, self.jump) = (b.rows, b.sel, b.path, Some(b.top));
+            (self.rows, self.sel, self.path, self.capo, self.jump) = (b.rows, b.sel, b.path, b.capo, Some(b.top));
+            (self.dove, self.pagina) = (b.dove, b.pagina);
+            self.torna_artista();
         }
     }
     fn step(&mut self, n: isize) {
+        if self.in_pagina() { return self.passo_pagina(n); }
         self.sel = self.sel.saturating_add_signed(n).min(self.rows.len().saturating_sub(1));
         let y = self.sel as f32 * ROW;
         if y < self.top {
@@ -634,6 +711,7 @@ impl App {
         }
     }
     fn enter(&mut self) {
+        if self.in_pagina() && self.invio_pagina() { return; }
         let Some(r) = self.rows.get(self.sel).cloned() else { return };
         if !r.song {
             return self.open(r);
@@ -653,16 +731,41 @@ impl App {
             self.attesa.push(Attesa::Suona(q, start, at));
             return self.say("it starts as soon as the player connects");
         }
+        let scelto = q[start].name.clone();
+        let Some((q, start, uguale)) = senza(q, start, &self.spariti) else { return self.sparito(&scelto) };
+        let at = if uguale { at } else { self.sparito(&scelto); 0. };
         self.store.set_rows("coda", &q);
         self.store.set("coda_rotta", false.into());
         self.cielo.rotta.clear();
         self.store.set("coda_i", start.into());
-        self.store.set("coda_t", at.into());
+        self.punto.set("t", at.into());
         self.remote.resume.store(false, Relaxed);
         self.set_now(q[start].clone());
         (self.pos, self.dur) = (at, q[start].ms / 1000.);
         let ids: Vec<&str> = q.iter().map(|r| r.play.as_str()).collect();
         self.send(json!({"cmd": "play", "ids": ids, "start": start, "at": at}));
+    }
+    /// Il motore ha tolto dalla coda i brani che Apple Music non ha più: si tolgono anche qui.
+    fn saltati(&mut self, m: &Value) {
+        let q = self.store.rows("coda");
+        let i = self.store.get("coda_i").as_u64().unwrap_or(0) as usize;
+        self.spariti.extend(m["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+        let via: Vec<&str> = q.iter().filter(|r| self.spariti.contains(&r.play)).map(|r| r.name.as_str()).collect();
+        if !via.is_empty() { self.say(format!("skipped, no longer on apple music: {}", via.join(", "))); }
+        let scelto = q.get(i).map(|r| r.name.clone()).unwrap_or_default();
+        match senza(q, i, &self.spariti) {
+            Some((q, i, uguale)) => {
+                self.store.set_rows("coda", &q);
+                self.store.set("coda_i", i.into());
+                if !uguale { self.sparito(&scelto); }
+            }
+            None => self.sparito(&scelto),
+        }
+        let (g, spariti) = (&self.cielo.g, &self.spariti);
+        self.cielo.rotta.retain(|i| !spariti.contains(&g.stelle[*i].riga.play));
+    }
+    fn sparito(&mut self, nome: &str) {
+        self.lampo = Some((Instant::now(), format!("“{nome}” is no longer on apple music"), false));
     }
     fn toggle(&mut self) {
         if self.remote.resume.load(Relaxed) {
@@ -719,29 +822,28 @@ impl App {
             self.changed = Instant::now();
             (self.nastro.a, self.nastro.segno) = (None, None);
         }
+        let nuovo = r.name != self.now.name;
         if !r.art.is_empty() && r.art != self.art {
             self.art = r.art.clone();
-            let (tx, id, url, ctx) = (self.arts.0.clone(), r.art.clone(), art_url(&r.art, 640), self.remote.ctx.clone());
-            std::thread::spawn(move || {
-                let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().into();
-                let Ok(b) = agent.get(&url).call().and_then(|mut r| r.body_mut().read_to_vec()) else { return };
-                let Ok(im) = image::load_from_memory(&b) else { return };
-                let im = im.resize_exact(640, 640, image::imageops::FilterType::Triangle).into_rgba8();
-                let _ = tx.send((id, im.into_raw()));
-                if let Some(c) = ctx.get() {
-                    c.request_repaint();
-                }
-            });
+            self.scarica(Per::Copertina, &r.art, 640, None);
+        } else if nuovo {
+            self.rifai = true;
         }
         self.now = r;
     }
 
     fn key(&mut self, k: &str) {
         if self.vetrina.is_some() { return self.vetrina_no(); }
-        if self.regia.tasto(k) { self.say("overdrive"); }
+        if self.regia.tasto(k) { return self.say("overdrive"); } // la sequenza finisce con «a», che da sola apre l'artista
         match k {
             "su" | "giu" | "sinistra" | "destra" | "j" | "k" if self.dove == Dove::Impostazioni => self.frecce(k),
-            "u" => self.apri(Dove::Galassia),
+            "u" => {
+                let suo = self.in_pagina();
+                self.apri(Dove::Galassia);
+                if suo { self.vola_dall_artista(); }
+            }
+            "a" => self.artista_qui(),
+            "A" => self.artista_in_ascolto(),
             "x" => self.apri(Dove::Scatola),
             "," => self.apri(Dove::Impostazioni),
             "w" => self.vetrina_si(),
@@ -758,9 +860,18 @@ impl App {
             "d" => self.dossier(),
             "su" => self.step(-1),
             "giu" => self.step(1),
+            "sinistra" | "destra" if self.in_pagina() && self.di_lato(if k == "destra" { 1 } else { -1 }) => {}
             "sinistra" => self.seek(self.pos - 10.),
             "destra" => self.seek(self.pos + 10.),
-            "/" => (self.focus_q, self.wide, self.dove) = (true, false, Dove::Elenco),
+            "/" => {
+                if self.in_pagina() { // si cerca sopra le sue canzoni, esc riporta alla pagina
+                    let sue = self.rows.clone();
+                    self.spingi();
+                    self.rows = sue;
+                    self.vai("~", "search");
+                }
+                (self.focus_q, self.wide, self.dove) = (true, false, Dove::Elenco);
+            }
             " " => self.toggle(),
             "n" => self.send(json!({"cmd": "next"})),
             "p" => self.send(json!({"cmd": "prev"})),
@@ -882,7 +993,7 @@ impl App {
 
     /// Tempo tra due fotogrammi quando qualcosa si muove.
     fn passo(&self) -> Duration {
-        Duration::from_millis(if self.prefs.fps60 { 16 } else { 34 })
+        Duration::from_millis(if self.prefs.fps60 { 16 } else if self.attiva { 34 } else { 50 })
     }
 
     fn dossier(&mut self) {
@@ -922,11 +1033,12 @@ impl App {
             }
             Some(Comando::Dossier) => { self.dossier(); format!("dossier {}", if self.regia.dossier { "open" } else { "closed" }) }
             Some(Comando::Stella) => { self.stella(); "thank you <3".into() }
-            Some(Comando::Aiuto) => "star, share, search <text>, mode ascii|tunnel|vinyl|hologram|globe|helix|city, volume 0-100, mute, lyrics, intercept, jump m:ss, overdrive, idle, dossier, calm, keys, galaxy, black box, showcase, postcard, settings, theme <name>, tape 0.5-1.5, loop m:ss m:ss, loop off, self-destruct <minutes>|song|cancel".into(),
+            Some(Comando::Aiuto) => "star, share, search <text>, artist <name>, mode ascii|tunnel|vinyl|hologram|globe|helix|city, volume 0-100, mute, lyrics, intercept, jump m:ss, overdrive, idle, dossier, calm, keys, galaxy, black box, showcase, postcard, settings, theme <name>, tape 0.5-1.5, loop m:ss m:ss, loop off, self-destruct <minutes>|song|cancel".into(),
             Some(Comando::Muto) => { self.zitto(); String::new() }
             Some(Comando::Testi) => { self.testi_si(); String::new() }
             Some(Comando::Intercetta) => { self.info_at = Some(Instant::now()); self.regia.console = false; String::new() }
             Some(Comando::Tasti) => { self.regia.tasti = true; self.regia.console = false; String::new() }
+            Some(Comando::Artista(n)) => { self.regia.console = false; self.cerca_artista(n); String::new() }
             Some(Comando::Cerca(t)) => { self.q = t; self.search(); String::new() }
             None => format!("“{}” does not exist, try help", text.trim()),
         };
@@ -1039,12 +1151,12 @@ impl App {
         t.painter().text(pos2(56., 60.), Align2::LEFT_TOP, "Keys", font("titolo", 44.), fg());
         for (i, (k, v)) in [
             ("u", "galaxy"), ("x", "black box"), ("w", "showcase"), (",", "settings"), ("e", "save a postcard"), ("y", "share: copy the song link"), ("right click", "share a song from the list"), ("<  >  0", "tape: slower, faster, normal"), ("o", "loop: start, end, off"), ("z", "self-destruct"),
-            ("/", "search"), (":", "terminal"), ("space", "play or pause"), ("n  p", "next, previous"), ("← →", "ten seconds"), ("+ - m", "volume, mute"),
+            ("/", "search"), ("a  A", "open the artist: selected, playing"), (":", "terminal"), ("space", "play or pause"), ("n  p", "next, previous"), ("← →", "ten seconds"), ("+ - m", "volume, mute"),
             ("s  r", "shuffle, repeat"), ("j  k", "move through the list"), ("enter", "open or play"), ("esc", "back"), ("1-7", "sections"),
             ("f", "full window"), ("v", "change scene"), ("c", "real cover"), ("d", "telemetry"), ("t", "synced lyrics"), ("i", "intercept the song"), ("l", "log"), ("?", "this page"), ("↑↑↓↓←→←→ba", "try it"),
         ].into_iter().enumerate() {
-            let (c, row) = ((i / 15) as f32, (i % 15) as f32);
-            let at = pos2(56. + c * (s.width() - 112.) / 2., 140. + row * ((s.height() - 176.) / 15.).min(44.));
+            let (c, row) = ((i / 16) as f32, (i % 16) as f32);
+            let at = pos2(56. + c * (s.width() - 112.) / 2., 140. + row * ((s.height() - 176.) / 16.).min(44.));
             t.painter().text(at, Align2::LEFT_TOP, k, font("mono", 16.), acc());
             line(&t, at + vec2(150., -1.), Align2::LEFT_TOP, v, font("testo", 17.), fg(), (s.width() - 112.) / 2. - 160.);
         }
@@ -1078,7 +1190,8 @@ impl App {
             return self.say("searching as soon as the player connects");
         }
         self.token += 1;
-        let v = json!({"cmd": "api", "path": format!("/v1/catalog/{}/search", self.sf), "params": {"term": term, "types": "songs,albums,playlists", "limit": 25}});
+        let v = json!({"cmd": "api", "path": format!("/v1/catalog/{}/search", self.sf), "params": {"term": term, "types": "songs,albums,playlists,artists", "limit": 25}});
+        self.cerca_viva = true;
         self.ask(Want::Search { term, t0: Instant::now() }, v);
     }
 
@@ -1127,7 +1240,7 @@ impl App {
             "prefs": self.prefs.scrivi(), "ora": self.adesso(), "largo": self.wide, "vera": self.real, "ascoltato": self.scatola.conti(nera::unix()).totale, "cpu": [self.regia.cpu[0].back(), self.regia.cpu[1].back()], "ram": self.regia.ram, "kb": self.regia.kb, "tasti": self.regia.tasti, "overdrive": self.regia.boost(self.still),
             "turbo_attivato": self.regia.turbo.is_some_and(|t| t.elapsed().as_secs_f32() < 8.),
             "accensione": !self.still && self.regia.acceso.elapsed().as_secs_f32() < 1.,
-            "frammenti": !self.still && self.changed.elapsed().as_secs_f32() < 1.1,
+            "frammenti": !self.still && self.immagine_at.elapsed().as_secs_f32() < 1.1, "pagina": self.stato_pagina(), "volto": self.volto,
             "risposta": self.regia.risposta, "comando_testo": self.regia.testo,
             "pronto": self.ready, "auth": self.auth, "suona": self.playing, "pos": self.pos, "dur": self.dur, "brano": self.now.name,
             "righe": self.rows.len(), "percorso": self.path, "primo": self.first, "fotogrammi": self.frames, "mosse": self.mosse, "cause": self.cause, "copertina": self.has_art,
@@ -1225,7 +1338,7 @@ impl App {
 
     /// Il corpo del titolo si adatta alla larghezza.
     fn corpo_titolo(&self, ui: &Ui, r: Rect, big: f32) -> f32 {
-        let base = 30. + if self.versi_si && !self.versi.is_empty() || self.a_cielo { 10. } else { 62. } * big;
+        let base = egui::lerp(if ui.ctx().content_rect().height() < 660. { 34. } else { 46. }..=if self.versi_si && !self.versi.is_empty() || self.a_cielo { 40. } else { 92. }, big);
         let t = if self.now.name.is_empty() { "Nothing playing" } else { &self.now.name };
         let full = ui.painter().layout_no_wrap(t.to_owned(), font("titolo", base), fg()).size().x;
         (base * (r.width() / full.max(1.))).clamp((22. + 18. * big).min(base), base)
@@ -1246,8 +1359,14 @@ impl App {
         let title = if empty { "Nothing playing".into() } else { self.decoded(&self.now.name) };
         let (vetro, size, y) = (self.vetro(), self.corpo_titolo(ui, r, big), self.riga_comandi(r, big));
         line(ui, pos2(r.left(), y), Align2::LEFT_BOTTOM, &title, font("titolo", size), fg(), r.width());
-        let who = if empty { "Pick a song and press Enter".into() } else { format!("{}{}", self.now.sub, if self.preview { " (preview)" } else { "" }) };
-        line(ui, pos2(r.left(), y + 2.), Align2::LEFT_TOP, &who, font("testo", 16. + 4. * big), dim(), r.width() - 64.);
+        let f = font("testo", 16. + 4. * big);
+        if empty {
+            line(ui, pos2(r.left(), y + 2.), Align2::LEFT_TOP, "Pick a song and press Enter", f, dim(), r.width() - 64.);
+        } else {
+            let (b, hit) = self.nome_artista(ui, pos2(r.left(), y + 2.), Align2::LEFT_TOP, &self.now.sub, f.clone(), r.width() - if self.preview { 150. } else { 64. }, "chi suona");
+            if self.preview { line(ui, pos2(b.right() + 8., y + 2.), Align2::LEFT_TOP, "(preview)", f, dim(), 90.); }
+            if hit { self.artista_in_ascolto(); }
+        }
 
         // tempo
         let track = Rect::from_min_size(pos2(r.left(), y + 42.), vec2(r.width(), 4.));
@@ -1311,7 +1430,7 @@ impl App {
             if hit { self.key("y") }
         }
         // comandi
-        let w = r.width().min(360.);
+        let w = r.width().min(egui::lerp(460.0..=360., big)); // tutto finisce sullo stesso bordo della barra
         let cy = y + 102.;
         let da = if vetro { egui::lerp(r.left() + (r.width() - w) / 2. * (1. - big)..=r.center().x - w / 2., big) } else { r.left() };
         let at = |i: f32| pos2(da + w * i, cy);
@@ -1494,12 +1613,12 @@ impl App {
     }
 
     /// Mirino sulla copertina: colore e coordinate veri del pixel sotto il puntatore.
-    fn mirino(&self, ui: &Ui, cov: Rect) {
+    /// Colore e punto veri dell'immagine sotto il puntatore: `quadro` è dove sta l'immagine, `cov` la parte che si vede.
+    fn mirino(&self, ui: &Ui, quadro: Rect, cov: Rect, pixel: &[u8]) {
         let Some(p) = ui.input(|i| i.pointer.hover_pos()).filter(|p| cov.contains(*p)) else { return };
-        if self.pixel.is_empty() || self.regia.modo != 0 { return; }
-        let q = (p - cov.min) / cov.size() * 639.;
+        let q = (p - quadro.min) / quadro.size() * 639.;
         let (x, y) = (q.x as usize, q.y as usize);
-        let Some(c) = self.pixel.get((y * 640 + x) * 4..).and_then(|c| c.get(..3)) else { return };
+        let Some(c) = pixel.get((y * 640 + x) * 4..).and_then(|c| c.get(..3)) else { return };
         let st = egui::Stroke::new(1., acc().gamma_multiply(0.55));
         let g = ui.painter();
         g.hline(cov.left()..=p.x - 12., p.y, st);
@@ -1514,18 +1633,92 @@ impl App {
         g.text(at, a, t, font("mono", 12.), fg());
     }
 
-    fn right(&mut self, ui: &mut Ui, r: Rect) {
-        let vetro = self.vetro();
-        // ricerca
-        if vetro { ui.painter().rect_filled(Rect::from_min_max(pos2(r.left() - 8., 47.), pos2(r.right(), 77.)), 15, bianco(0.09)); }
-        let sq = Rect::from_center_size(pos2(r.left() + 5., 62.), vec2(9., 9.));
-        ui.painter().rect_filled(sq, if vetro { 5 } else { 0 }, if self.ready { acc() } else { acc().gamma_multiply(0.35) });
-        let p = line(ui, pos2(r.left() + 20., 62.), Align2::LEFT_CENTER, &self.path, font("mono", 15.), acc(), r.width() * 0.4);
-        let qr = Rect::from_min_max(pos2(p.right() + 12., 48.), pos2(r.right(), 76.));
+    /// Il nome di un artista si può sempre aprire: si sottolinea passandoci sopra.
+    fn nome_artista(&self, ui: &Ui, at: Pos2, a: Align2, t: &str, f: FontId, w: f32, id: impl std::hash::Hash + std::fmt::Debug) -> (Rect, bool) {
+        let mut j = egui::text::LayoutJob::simple_singleline(t.to_owned(), f, Color32::PLACEHOLDER);
+        j.wrap = egui::text::TextWrapping::truncate_at_width(w.max(1.));
+        let g = ui.painter().layout_job(j);
+        let r = a.anchor_size(at, g.size());
+        if self.nudo || t.is_empty() { ui.painter().galley(r.min, g, dim()); return (r, false); }
+        let resp = ui.interact(r.expand2(vec2(4., 3.)), ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.painter().galley(r.min, g, if resp.hovered() { fg() } else { dim() });
+        if resp.hovered() { ui.painter().hline(r.x_range(), r.bottom() + 0.5, egui::Stroke::new(1., fg().gamma_multiply(0.7))); }
+        (r, resp.clicked())
+    }
+
+    /// Una riga, uguale nell'elenco e sulla pagina di un artista. true se è stato premuto il nome dell'artista.
+    fn riga(&self, ui: &Ui, rr: Rect, d: &Row, a: &Aspetto) -> bool {
+        let (p, vetro) = (ui.painter(), self.vetro());
+        let now = d.song && !d.name.is_empty() && (d.play == self.now.play || (d.name == self.now.name && d.sub == self.now.sub));
+        if vetro && (a.scelta || a.sopra) {
+            p.rect_filled(rr.shrink2(vec2(5., 1.)), 13, bianco(if a.scelta { 0.15 } else { 0.06 }));
+        } else if a.scelta {
+            sfuma(p, rr, &[medio().gamma_multiply(0.24), pieno().gamma_multiply(0.26), Color32::TRANSPARENT]);
+            p.rect_filled(Rect::from_min_size(rr.min, vec2(3., rr.height())), 0, caldo());
+        } else if a.sopra {
+            sfuma(p, rr, &[fg().gamma_multiply(0.06), Color32::TRANSPARENT]);
+        }
+        if now && self.dur > 0. { // la riga si riempie col brano
+            let w = rr.width() * (self.pos / self.dur).clamp(0., 1.) as f32;
+            if vetro {
+                let b = Rect::from_min_max(pos2(rr.left() + 18., rr.bottom() - 5.), pos2(rr.right() - 18., rr.bottom() - 2.5));
+                p.rect_filled(b.with_max_x(b.left() + b.width() * w / rr.width()), 2, bianco(0.75));
+            } else {
+                sfuma(p, Rect::from_min_size(pos2(rr.left(), rr.bottom() - 2.), vec2(w, 2.)), &[pieno(), medio(), caldo()]);
+            }
+        }
+        let (x, y) = (rr.left() + 14., rr.center().y);
+        let end = if d.song { tempo(d.ms / 1000.) } else { d.kind().into() };
+        let e = line(ui, pos2(rr.right() - 16., y), Align2::RIGHT_CENTER, &end, font("mono", 12.), dim(), 80.);
+        if d.artista() { // il volto al posto del numero: gli omonimi si distinguono a vista
+            let q = Rect::from_center_size(pos2(x + 13., y), vec2(32., 32.));
+            p.rect_filled(q, if vetro { 8 } else { 0 }, fg().gamma_multiply(0.07));
+            if let Some(id) = a.mini { p.image(id, q, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE); }
+        } else if now {
+            let c = pos2(x + 4., y);
+            p.add(egui::Shape::convex_polygon(vec![c + vec2(-4., -5.5), c + vec2(5., 0.), c + vec2(-4., 5.5)], caldo(), egui::Stroke::NONE));
+        } else {
+            line(ui, pos2(x, y), Align2::LEFT_CENTER, &(a.n + 1).to_string(), font("mono", 12.), dim().gamma_multiply(0.7), 36.);
+        }
+        let (x, w) = (x + 38., rr.width() - 14. - 38. - 90.);
+        let nome = self.strappo(&d.name, a.k);
+        let f = if d.artista() { font("titolo", 18.) } else { font("testo", 16.) };
+        let col = if now { caldo() } else { fg() };
+        if a.stretta { // il secondo testo segue il nome, senza colonna sua
+            let n = line(ui, pos2(x, y), Align2::LEFT_CENTER, &nome, f, col, if a.secondo.is_empty() { e.left() - x - 16. } else { w * 0.62 });
+            line(ui, pos2(n.right() + 12., y + 0.5), Align2::LEFT_CENTER, a.secondo, font("testo", 14.5), dim(), e.left() - n.right() - 28.);
+            return false;
+        }
+        line(ui, pos2(x, y), Align2::LEFT_CENTER, &nome, f, col, w * 0.56);
+        let at = pos2(x + w * 0.60, y);
+        if d.artista() || d.kind() == "playlist" { line(ui, at, Align2::LEFT_CENTER, a.secondo, font("testo", 14.5), dim(), w * 0.40); return false; }
+        self.nome_artista(ui, at, Align2::LEFT_CENTER, a.secondo, font("testo", 14.5), w * 0.40, ("di chi", a.n)).1
+    }
+
+    /// Dove si è, scritto in grande. La stessa riga è il campo di ricerca.
+    fn testata(&mut self, ui: &mut Ui, r: Rect, basso: bool) {
+        let c = |a: f32, b: f32| if basso { b } else { a };
+        let sq = Rect::from_center_size(pos2(r.left() + 5., c(56., 52.)), vec2(9., 9.));
+        ui.painter().rect_filled(sq, if self.vetro() { 5 } else { 0 }, if self.ready { acc() } else { acc().gamma_multiply(0.35) });
+        let nella_ricerca = self.path == "~/search";
+        let padre = if nella_ricerca { "~/search/" } else { &self.path[..self.capo.min(self.path.len())] }.to_owned();
+        line(ui, pos2(r.left() + 20., sq.center().y), Align2::LEFT_CENTER, &padre, font("mono", 13.), acc(), r.width() * 0.5);
+        if !basso { line(ui, pos2(r.right() - 10., sq.center().y), Align2::RIGHT_CENTER, "/ search   : terminal   ? keys", font("mono", 12.), dim().gamma_multiply(0.6), r.width() * 0.5); }
+
         let id = ui.scope_id().with("cerca");
-        let resp = ui.put(qr, egui::TextEdit::singleline(&mut self.q).id(id).frame(egui::Frame::NONE).font(font("mono", 15.)).text_color(fg())
-            .desired_width(qr.width()).align(egui::Align2::LEFT_CENTER)
-            .hint_text(egui::RichText::new("/ search   : terminal   ? keys").font(font("mono", 15.)).color(dim().gamma_multiply(0.75))));
+        let scrive = ui.memory(|m| m.has_focus(id)) || self.focus_q;
+        let campo = Rect::from_min_max(pos2(r.left() - 1., c(66., 62.)), pos2(r.right(), c(112., 94.)));
+        let nome = &self.path[self.capo.min(self.path.len())..];
+        let mostra = if scrive || nella_ricerca { self.q.as_str() } else { nome };
+        let massimo = c(40., 28.);
+        let largo = ui.painter().layout_no_wrap(mostra.to_owned(), font("titolo", massimo), fg()).size().x;
+        let corpo = (massimo * (campo.width() - 14.) / largo.max(1.)).clamp(c(24., 20.), massimo);
+        let (vuoto, col) = if scrive || nella_ricerca { ("search".to_owned(), dim().gamma_multiply(0.6)) } else { (self.strappo(nome, self.caricato.elapsed().as_secs_f32() / 0.32), fg()) };
+        let mut niente = String::new(); // fuori dalla ricerca il campo è vuoto e al suo posto si legge il nome della sezione
+        let testo = if scrive || nella_ricerca { &mut self.q } else { &mut niente };
+        let resp = ui.put(campo, egui::TextEdit::singleline(testo).id(id).frame(egui::Frame::NONE).margin(0.).font(font("titolo", corpo)).text_color(fg())
+            .desired_width(campo.width()).align(Align2::LEFT_CENTER));
+        if !(scrive || nella_ricerca) || self.q.is_empty() { line(ui, campo.left_center(), Align2::LEFT_CENTER, &vuoto, font("titolo", corpo), col, campo.width()); }
         if std::mem::take(&mut self.focus_q) {
             resp.request_focus();
             let n = self.q.chars().count();
@@ -1533,34 +1726,44 @@ impl App {
             s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
             s.store(ui.ctx(), id);
         }
-        if resp.changed() {
+        if resp.changed() && scrive {
             self.search_at = (self.q.trim().chars().count() > 1).then(|| Instant::now() + Duration::from_millis(180));
         }
-        if resp.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown)) {
-            resp.surrender_focus();
+        if resp.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown)) { resp.surrender_focus(); }
+        // invio: apre il primo risultato, anche se deve ancora arrivare
+        if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && self.q.trim().chars().count() > 1 {
+            if self.search_at.take().is_some() || self.cerca_viva || !nella_ricerca {
+                self.invio_dopo = true;
+                if !self.cerca_viva || resp.changed() { self.search(); }
+            } else { self.enter(); }
         }
+    }
 
-        // sezioni
-        let mut x = r.left();
+    fn right(&mut self, ui: &mut Ui, r: Rect) {
+        let vetro = self.vetro();
+        let basso = r.height() < 660.;
+        self.testata(ui, r, basso);
+        // sezioni; se non ci stanno, quelle spente restano col solo numero
+        let sy = if basso { 110. } else { 130. };
         let mut hit = None;
-        for (i, v) in self.views().enumerate() {
-            let n = ui.painter().text(pos2(x, 100.), Align2::LEFT_CENTER, i + 1, font("mono", 12.), acc());
-            let on = self.view == v.key;
-            let g = ui.painter().layout_no_wrap(v.name.into(), font("testo", 15.), Color32::PLACEHOLDER);
-            let t = Rect::from_min_size(pos2(n.right() + 5., 100. - g.size().y / 2.), g.size());
-            let (h, c) = self.button(ui, n.union(t).expand(5.), v.key, "");
-            if on && vetro { ui.painter().rect_filled(self.scivola(ui, "sezione", Rect::from_min_max(pos2(x - 9., 88.), pos2(t.right() + 9., 112.))), 12, bianco(0.18)); }
-            ui.painter().galley(t.min, g, if on { fg() } else { c });
-            if on && !vetro {
-                ui.painter().rect_filled(Rect::from_min_max(pos2(x, 116.), pos2(t.right(), 118.)), 0, acc());
-            }
+        let voci: Vec<_> = self.views().enumerate().map(|(i, v)| (v, i + 1, ui.painter().layout_no_wrap(v.name.into(), font("testo", 15.), Color32::PLACEHOLDER))).collect();
+        let stretto = voci.iter().map(|(_, _, g)| g.size().x + 31.).sum::<f32>() - 18. > r.width() - if self.ready && !self.auth { 150. } else { 0. };
+        let mut x = r.left();
+        for (v, i, g) in voci {
+            let on = self.view == v.key && !self.path.starts_with("~/artists/");
+            let n = ui.painter().text(pos2(x, sy), Align2::LEFT_CENTER, i, font("mono", 12.), acc());
+            let t = if on || !stretto { Rect::from_min_size(pos2(n.right() + 5., sy - g.size().y / 2.), g.size()) } else { n };
+            let (h, c) = self.button(ui, n.union(t).expand(5.), v.key, if stretto { v.name } else { "" });
+            if on && vetro { ui.painter().rect_filled(self.scivola(ui, "sezione", Rect::from_min_max(pos2(x - 9., sy - 12.), pos2(t.right() + 9., sy + 12.))), 12, bianco(0.18)); }
+            if t != n { ui.painter().galley(t.min, g, if on { fg() } else { c }); }
+            if on && !vetro { ui.painter().rect_filled(self.scivola(ui, "sezione", Rect::from_min_max(pos2(x, sy + 14.), pos2(t.right(), sy + 16.))), 0, acc()); }
             if h { hit = Some(v.key) }
             x = t.right() + 18.;
         }
         if let Some(k) = hit { self.go(k) }
         if self.ready && !self.auth {
             let g = ui.painter().layout_no_wrap("sign in with apple".into(), font("testo", 15.), fg());
-            let b = Rect::from_min_size(pos2(x, 85.), g.size() + vec2(24., 10.));
+            let b = Rect::from_min_size(pos2(x, sy - 15.), g.size() + vec2(24., 10.));
             let (h, c) = self.button(ui, b, "accedi", "");
             ui.painter().rect_filled(b, if vetro { 15 } else { 5 }, if vetro { bianco(if c == acc() { 0.34 } else { 0.22 }) } else if c == acc() { acc() } else { pieno() });
             ui.painter().galley(b.min + vec2(12., 5.), g, fg());
@@ -1568,8 +1771,8 @@ impl App {
         }
 
         // elenco: si disegnano solo le righe visibili
-        let foot = if self.show_log { 112. } else { 16. };
-        let lr = Rect::from_min_max(pos2(r.left() - 14., 126.), pos2(r.right(), r.bottom() - foot));
+        let foot = if self.show_log { 40. } else { 16. };
+        let lr = Rect::from_min_max(pos2(r.left() - 14., sy + 24.), pos2(r.right(), r.bottom() - foot));
         self.page = lr.height();
         if !self.note.is_empty() && self.rows.is_empty() {
             line(ui, lr.min + vec2(14., 24.), Align2::LEFT_TOP, &self.note, font("testo", 16.), dim(), lr.width());
@@ -1581,38 +1784,16 @@ impl App {
         if let Some(y) = self.jump.take() {
             area = area.vertical_scroll_offset(y);
         }
-        let (mut act, mut link) = (None, None);
+        let volti: Vec<String> = self.rows.iter().take(3).filter(|r| r.artista()).map(|r| r.art.clone()).collect();
+        let volti: Vec<_> = volti.iter().map(|u| self.mini(u)).collect();
+        let (mut act, mut link, mut chi) = (None, None, None);
         let out = area.show_rows(&mut child, ROW, self.rows.len(), |ui, range| {
             let first = range.start;
             for i in range {
                 let (rr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
                 let d = &self.rows[i];
-                let now = d.song && !d.name.is_empty() && (d.play == self.now.play || (d.name == self.now.name && d.sub == self.now.sub));
-                let p = ui.painter();
-                if vetro && (i == self.sel || resp.hovered()) {
-                    p.rect_filled(rr.shrink2(vec2(5., 1.)), 13, bianco(if i == self.sel { 0.15 } else { 0.06 }));
-                } else if i == self.sel {
-                    sfuma(p, rr, &[medio().gamma_multiply(0.24), pieno().gamma_multiply(0.26), pieno().gamma_multiply(0.08)]);
-                    p.rect_filled(Rect::from_min_size(rr.min, vec2(3., ROW)), 0, caldo());
-                } else if resp.hovered() {
-                    p.rect_filled(rr, 0, fg().gamma_multiply(0.05));
-                }
-                if now && self.dur > 0. { // la riga si riempie col brano
-                    let w = rr.width() * (self.pos / self.dur).clamp(0., 1.) as f32;
-                    if vetro {
-                        let b = Rect::from_min_max(pos2(rr.left() + 18., rr.bottom() - 5.), pos2(rr.right() - 18., rr.bottom() - 2.5));
-                        p.rect_filled(b.with_max_x(b.left() + b.width() * w / rr.width()), 2, bianco(0.75));
-                    } else {
-                        sfuma(p, Rect::from_min_size(pos2(rr.left(), rr.bottom() - 2.), vec2(w, 2.)), &[pieno(), medio(), caldo()]);
-                    }
-                }
-                let (y, w) = (rr.center().y, rr.width() - 14. - 38. - 90.);
-                let x = rr.left() + 14.;
-                line(ui, pos2(x, y), Align2::LEFT_CENTER, &(i + 1).to_string(), font("mono", 12.), if now { caldo() } else { dim().gamma_multiply(0.7) }, 36.);
-                line(ui, pos2(x + 38., y), Align2::LEFT_CENTER, &self.strappo(&d.name, (self.caricato.elapsed().as_secs_f32() - 0.028 * (i - first) as f32) / 0.32), font("testo", 16.), if now { caldo() } else { fg() }, w * 0.56);
-                line(ui, pos2(x + 38. + w * 0.60, y), Align2::LEFT_CENTER, &d.sub, font("testo", 14.5), dim(), w * 0.40);
-                let end = if d.song { tempo(d.ms / 1000.) } else { d.kind().into() };
-                line(ui, pos2(rr.right() - 16., y), Align2::RIGHT_CENTER, &end, font("mono", 12.), dim(), 80.);
+                let k = (self.caricato.elapsed().as_secs_f32() - 0.028 * (i - first) as f32) / 0.32;
+                if self.riga(ui, rr, d, &Aspetto { n: i, scelta: i == self.sel, sopra: resp.hovered(), k, secondo: &d.sub, mini: volti.get(i).copied().flatten(), stretta: false }) { chi = Some(i); }
                 if resp.double_clicked() { act = Some((i, true)) } else if resp.clicked() { act = Some((i, false)) }
                 if resp.secondary_clicked() { link = Some(i); }
             }
@@ -1622,17 +1803,15 @@ impl App {
             self.sel = i;
             if go { self.enter() }
         }
+        if let Some(r) = chi.and_then(|i| self.rows.get(i).cloned()) { self.artista_di(r); }
         if let Some(i) = link { let r = self.rows.get(i).cloned(); self.condividi(r); }
 
-        // registro
-        if self.show_log {
-            let top = r.bottom() - foot + 8.;
-            ui.painter().hline(r.left()..=r.right(), top - 2., egui::Stroke::new(1., fg().gamma_multiply(0.12)));
-            for (i, (t, s)) in self.log.iter().skip(self.log.len().saturating_sub(5)).enumerate() {
-                let y = top + 8. + 17. * i as f32;
-                ui.painter().text(pos2(r.left(), y), Align2::LEFT_TOP, format!("{t:7.2}"), font("mono", 12.), acc());
-                line(ui, pos2(r.left() + 66., y), Align2::LEFT_TOP, s, font("mono", 12.), dim(), r.width() - 66.);
-            }
+        // registro: l'ultima riga, il resto sta nel terminale
+        if self.show_log && let Some((t, testo)) = self.log.back() {
+            let (y, nuova) = (r.bottom() - 20., self.t0.elapsed().as_secs_f32() - t);
+            let n = ui.painter().text(pos2(r.left(), y), Align2::LEFT_CENTER, format!("{t:.2}"), font("mono", 12.), acc());
+            line(ui, pos2(n.right() + 14., y), Align2::LEFT_CENTER, &self.strappo(testo, nuova / 0.4), font("mono", 12.), dim(), r.right() - n.right() - 24.);
+            if nuova < 0.4 && !self.still { ui.ctx().request_repaint_after(self.passo()); }
         }
     }
 }
@@ -1683,16 +1862,8 @@ impl eframe::App for App {
             self.regia.sveglia();
         }
         let gl: Option<Arc<glow::Context>> = frame.gl().cloned();
-        while let Ok((id, px)) = self.arts.1.try_recv() {
-            if id == self.art && let Some(gl) = &gl {
-                self.gfx.cover(gl, 640, &px);
-                let t = Tema::da_pixel(&px);
-                self.store.set("tinte", t.scrivi());
-                self.tema_album = Some(t);
-                self.pixel = px;
-                (self.has_art, self.changed) = (true, Instant::now());
-            }
-        }
+        self.arrivate(ui.ctx());
+        self.attiva = ui.input(|i| i.focused);
         self.keys(ui);
 
         let s = ui.ctx().content_rect();
@@ -1712,11 +1883,14 @@ impl eframe::App for App {
         let rest = self.riposa();
         self.nudo = rest || atto.is_some() || posa.is_some();
         let stelle = atto.as_ref().map_or(self.dove == Dove::Galassia, |a| a.cielo.is_some());
+        let pagina = self.in_pagina();
+        if let Some(gl) = &gl { self.scegli_immagine(gl, pagina); }
         self.a_cielo = stelle;
         let quale = atto.as_ref().map_or(self.prefs.tema, |a| a.tema);
         let tinge = self.tinge(ui.ctx(), quale) | transition(&mut self.vetroso, quale == tema::VETRO, 0.45);
         let expanded = self.wide || self.nudo || stelle;
         let wide_moving = transition(&mut self.regia.wide_mix, expanded, 0.45);
+        let volto_moving = transition(&mut self.volto, pagina, if pagina { 0.45 } else { 0.35 });
         let real_moving = transition(&mut self.regia.real_mix, self.real, 0.3);
         let ease = |k: f32| k * k * (3. - 2. * k);
         let wide = if posa.is_some() { 1. } else { ease(self.regia.wide_mix) };
@@ -1727,13 +1901,18 @@ impl eframe::App for App {
         let small = Rect::from_min_size(pos2(m, 46.), Vec2::splat(side));
         let large = Rect::from_center_size(s.center(), Vec2::splat(s.width().max(s.height()) * 1.04));
         let cov = Rect::from_min_max(small.min.lerp(large.min, wide), small.max.lerp(large.max, wide));
+        // da canzone ad artista: il quadrato della copertina cresce fino al volto
+        let volto = if posa.is_some() || atto.is_some() { 0. } else { ease(self.volto) };
+        let grande = Self::posto_volto(s);
+        let cov = Rect::from_min_max(cov.min.lerp(grande.min, volto), cov.max.lerp(grande.max, volto));
 
         // tempo della scena: scorre solo se c'è qualcosa che si muove
-        let (ch, wave) = ((self.changed.elapsed().as_secs_f32() / 1.1).min(1.), (self.clicked.elapsed().as_secs_f32() / 0.9).min(1.));
+        let ch = if posa.is_some() { 1. } else { (self.immagine_at.elapsed().as_secs_f32() / if pagina { 0.7 } else { 1.1 }).min(1.) };
+        let (titolo, wave) = (self.changed.elapsed().as_secs_f32() < 1.1, (self.clicked.elapsed().as_secs_f32() / 0.9).min(1.));
         let boot = atto.as_ref().map_or(self.regia.acceso.elapsed().as_secs_f32().min(1.), |a| a.boot);
         let boost = atto.as_ref().map_or(self.regia.boost(self.still), |a| a.boost);
         let gira = self.playing || self.nastro.frena;
-        let moving = !self.still && (gira || atto.is_some() || ch < 1. || wave < 1. || boot < 1. || boost > 0. || self.caricato.elapsed().as_secs_f32() < 1.);
+        let moving = !self.still && (gira || atto.is_some() || titolo || ch < 1. || wave < 1. || boot < 1. || boost > 0. || self.caricato.elapsed().as_secs_f32() < 1.);
         if moving {
             // la scena va alla velocità del nastro: rallenta e frena con la musica
             let giri = if gira { self.nastro.giri } else { 1. };
@@ -1772,13 +1951,15 @@ impl eframe::App for App {
         let nasce = atto.as_ref().map_or(self.nascita(), |a| a.nasce);
         let cielo = if stelle { self.cielo_gl(gl.as_deref(), s, ppp, vista, nasce) } else { None };
         let scena = atto.as_ref().map_or(self.regia.scena(rest), |a| a.scena);
+        let senza_volto = pagina && self.pagina.as_ref().is_some_and(|p| p.ritratto.as_ref().is_some_and(Vec::is_empty));
         let par = Params {
-            tema: tema::adesso(), cielo, pioggia: if stelle { 0. } else { self.prefs.pioggia }, faville: self.prefs.faville * if stelle { 0.35 } else { 1. },
+            tema: tema::adesso(), cielo, pioggia: if stelle { 0. } else { self.prefs.pioggia * if senza_volto { 1. } else { 1. - volto } }, faville: self.prefs.faville * if stelle { 0.35 } else { 1. - 0.5 * volto },
+            ritratto: volto, barra: if stelle { 0. } else { wide.max(volto) * liscio(self.veste) },
             giro: self.nastro.disco,
             mouse: self.mouse.into(), click: self.click, cov: [cov.left() * ppp, cov.top() * ppp, cov.width() * ppp], time: self.time,
             change: if self.still { 1. } else { ch }, prog: if self.dur > 0. { (self.pos / self.dur) as f32 } else { 0. }, real, wide,
-            mode: if stelle { 0. } else { scena as f32 }, boost, boot: if self.still { 1. } else { boot },
-            vetro: if stelle { 0. } else { self.vetroso }, scale: ppp, wave: if self.still { 1. } else { wave }, has: if self.has_art && !stelle { 1. } else { 0. }, list: col * ppp * (1. - wide),
+            mode: if stelle || volto > 0. { 0. } else { scena as f32 }, boost, boot: if self.still { 1. } else { boot },
+            vetro: if stelle { 0. } else { self.vetroso }, scale: ppp, wave: if self.still { 1. } else { wave }, has: if self.has_art && !stelle && !senza_volto || pagina && !senza_volto && !self.mostrata.is_empty() { 1. } else { 0. }, list: egui::lerp(col..=s.width() * 0.55, volto) * ppp * (1. - wide),
         };
         if let Some(gl) = &gl { self.lente.misura(gl, [(s.width() * ppp).round() as i32, (s.height() * ppp).round() as i32]); }
         let g = self.gfx;
@@ -1798,7 +1979,11 @@ impl eframe::App for App {
         let destra = Rect::from_min_max(pos2(col + 34., 0.), s.right_bottom() - vec2(24., 0.));
         let vetro = self.vetroso * self.veste > 0.;
         if vetro || self.liquido.presenza > 0. { self.copia(ui.painter()); }
-        if vetro {
+        if vetro && pagina {
+            self.lastre_alto(ui, s);
+            self.lastre_pagina(ui, s);
+        } else if vetro {
+            self.lastre_alto(ui, s);
             self.lastre(ui, s, lastra, Rect::from_min_max(pos2(destra.left() - 16., 42.), pos2(destra.right() + 8., s.bottom() - 12.)), wide);
             self.copia(ui.painter()); // pulsanti e cursori vedono anche le lastre
         }
@@ -1808,7 +1993,7 @@ impl eframe::App for App {
             self.bar(ui, s.width());
         }
         if !stelle && atto.is_none() {
-            let hit = if self.wide { area } else { small };
+            let hit = if self.wide { area } else if pagina { Self::zona_volto(s) } else { small };
             let c = ui.interact(hit, ui.scope_id().with("copertina"), Sense::click_and_drag());
             if let Some(p) = c.interact_pointer_pos() && c.clicked() {
                 self.click = ((p - cov.min) / cov.size()).into();
@@ -1817,8 +2002,8 @@ impl eframe::App for App {
             if c.double_clicked() {
                 self.key("f");
             }
-            self.mano(ui, &c, cov, scena);
-            if scena == 2 && c.hovered() && self.playing && !self.nudo {
+            if !pagina { self.mano(ui, &c, cov, scena); }
+            if scena == 2 && !pagina && c.hovered() && self.playing && !self.nudo {
                 ui.ctx().set_cursor_icon(if self.nastro.mano.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
             }
         }
@@ -1833,10 +2018,12 @@ impl eframe::App for App {
         }
         if posa.is_some() {
             self.firma(ui, s);
-        } else {
+        } else if !pagina {
             self.deck(ui, comandi, wide);
         }
-        if wide < 0.02 {
+        if pagina && posa.is_none() {
+            self.pagina_artista(ui, s);
+        } else if wide < 0.02 {
             let r = destra;
             match self.dove {
                 Dove::Impostazioni => self.impostazioni(ui, r),
@@ -1860,13 +2047,17 @@ impl eframe::App for App {
             }
         }
         if posa.is_none() { self.testo(ui, s, wide); }
-        if wide < 0.02 && posa.is_none() { self.mirino(ui, small); }
+        if wide < 0.02 && posa.is_none() {
+            if pagina {
+                if let Some(px) = self.pagina.as_ref().and_then(|p| p.ritratto.as_ref()) { self.mirino(ui, cov, Self::zona_volto(s), px); }
+            } else if self.regia.modo == 0 && volto <= 0. { self.mirino(ui, small, small, &self.pixel); }
+        }
         // rotella sulla copertina o sui comandi: volume
-        let zona = if self.wide { s } else { Rect::from_min_max(s.min, pos2(col + 10., s.bottom())) };
+        let zona = if self.wide { s } else if pagina { Self::zona_volto(s) } else { Rect::from_min_max(s.min, pos2(col + 10., s.bottom())) };
         let giro = ui.input(|i| if i.pointer.hover_pos().is_some_and(|p| zona.contains(p)) { i.smooth_scroll_delta().y } else { 0. });
         if giro != 0. && !self.regia.console && self.dove != Dove::Galassia && !self.nudo { self.volume_fine(giro / 900.); }
         if posa.is_none() {
-        self.volume_grande(ui, if expanded { Rect::from_min_max(s.min, pos2(s.right(), s.bottom() - 200.)) } else { small });
+        self.volume_grande(ui, if expanded { Rect::from_min_max(s.min, pos2(s.right(), s.bottom() - 200.)) } else if pagina { Self::zona_volto(s) } else { small });
         self.diagnostic(ui, s);
         self.intercetta(ui, s);
         self.legend(ui, s);
@@ -1891,7 +2082,7 @@ impl eframe::App for App {
             self.first = Some(self.t0.elapsed().as_millis());
             self.say("window ready");
         }
-        if moving || wide_moving || real_moving || tinge || guida || self.mouse != target {
+        if moving || wide_moving || volto_moving || real_moving || tinge || guida || self.mouse != target {
             ui.ctx().request_repaint_after(self.passo());
         }
         if scorre || entra { ui.ctx().request_repaint_after(Duration::from_millis(16)); } // le molle vogliono 60 fotogrammi
@@ -1901,10 +2092,29 @@ impl eframe::App for App {
             ui.ctx().request_repaint_after(Duration::from_secs_f64(fra.clamp(0.016, 5.) + 0.004));
         }
         self.store.flush();
+        self.punto.flush();
     }
 
     fn on_exit(&mut self, _: Option<&glow::Context>) {
         self.scatola.chiudi(Instant::now());
+        self.punto.flush();
         self.store.flush();
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+
+    #[test]
+    fn coda_senza_i_brani_spariti() {
+        let q = || ["a", "x", "b", "y"].map(|p| Row { play: p.into(), ..Row::default() }).to_vec();
+        let via = HashSet::from(["x".to_owned(), "y".to_owned()]);
+        let resto = |i| senza(q(), i, &via).map(|(q, i, u)| (q.iter().map(|r| r.play.clone()).collect::<String>(), i, u));
+        assert_eq!(resto(0), Some(("ab".into(), 0, true)));
+        assert_eq!(resto(1), Some(("ab".into(), 1, false))); // si passa al successivo
+        assert_eq!(resto(2), Some(("ab".into(), 1, true)));
+        assert_eq!(resto(3), None);
+        assert_eq!(senza(q(), 3, &HashSet::new()).map(|x| (x.0.len(), x.1, x.2)), Some((4, 3, true)));
     }
 }

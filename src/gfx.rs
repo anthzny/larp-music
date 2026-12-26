@@ -34,6 +34,8 @@ pub struct Params {
     pub mode: f32,
     pub boost: f32,
     pub boot: f32,
+    pub ritratto: f32, // 1 sulla pagina di un artista
+    pub barra: f32,    // quanto si scurisce sotto alla barra in alto
     pub vetro: f32, // sfondo del tema di vetro: i colori dell'album che scorrono
 }
 
@@ -170,7 +172,7 @@ impl Gfx {
             for (n, v) in [
                 ("u_time", p.time), ("u_change", p.change), ("u_prog", p.prog), ("u_real", p.real), ("u_wide", p.wide),
                 ("u_pioggia", p.pioggia), ("u_faville", p.faville), ("u_giro", p.giro), ("u_mode", p.mode), ("u_boost", p.boost), ("u_boot", p.boot),
-                ("u_scale", p.scale), ("u_wave", p.wave), ("u_has", p.has), ("u_list", p.list), ("u_vetro", p.vetro),
+                ("u_scale", p.scale), ("u_wave", p.wave), ("u_has", p.has), ("u_list", p.list), ("u_vetro", p.vetro), ("u_ritratto", p.ritratto), ("u_barra", p.barra),
             ] {
                 gl.uniform_1_f32(u(n).as_ref(), v);
             }

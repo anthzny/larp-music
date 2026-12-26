@@ -88,11 +88,16 @@ impl App {
         Rect::from_min_max(pos2(58., 48.), pos2(58. + (s.width() * 0.56).clamp(420., 900.), sotto - 10.))
     }
 
-    /// Dove stanno le lastre grandi: barra in alto, comandi, elenco o pannello.
-    pub(super) fn lastre(&self, ui: &Ui, s: Rect, comandi: Rect, elenco: Rect, wide: f32) {
+    /// Le capsule della barra in alto.
+    pub(super) fn lastre_alto(&self, ui: &Ui, s: Rect) {
         let (a, p) = (self.vetroso * liscio(self.veste), ui.painter());
         self.lastra(p, Rect::from_min_max(pos2(14., 5.), pos2(self.barra_x + 14., 37.)), 16., Pasta::Barra, a, 0.);
         self.lastra(p, Rect::from_min_max(pos2(s.right() - 112., 5.), pos2(s.right() - 8., 37.)), 16., Pasta::Barra, a, 0.);
+    }
+
+    /// Dove stanno le lastre grandi: comandi, elenco o pannello.
+    pub(super) fn lastre(&self, ui: &Ui, s: Rect, comandi: Rect, elenco: Rect, wide: f32) {
+        let (a, p) = (self.vetroso * liscio(self.veste), ui.painter());
         self.lastra(p, comandi, 28., Pasta::Pannello, a, 0.);
         // a tutta finestra i testi hanno la loro lastra: sopra la copertina in caratteri non si leggerebbero
         let k = self.liquido.morbida() * wide;

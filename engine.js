@@ -102,14 +102,38 @@
     state();
   }
 
+  // Se un brano non è più su Apple Music, setQueue rifiuta tutta la coda e dice quali mancano.
+  function spariti(e, ids) {
+    const nomi = Array.isArray(e?.data) ? e.data.map(x => String(x?.id)) : (String(e?.message).split('could not be resolved:')[1] || '').split(',').map(x => x.trim());
+    return new Set(ids.filter(x => nomi.includes(String(x))));
+  }
+  let turno = 0; // l'ultimo play chiesto
+
   const cmds = {
     hello: () => { ready(); state(); },
     api: m => mk.api.music(m.path, m.params || {}).then(r => r.data),
     async play(m) {
+      const io = ++turno;
       go();
       if (mk.isPlaying) await mk.stop();
-      await mk.setQueue({ songs: m.ids, startWith: m.start || 0 });
-      if (m.at) await mk.seekToTime(m.at).catch(() => {});
+      let ids = m.ids, da = m.start || 0, at = m.at;
+      for (;;) {
+        try { await mk.setQueue({ songs: ids, startWith: da }); break; }
+        catch (e) {
+          if (io !== turno) return; // nel frattempo è stato chiesto altro
+          const via = spariti(e, ids);
+          if (!via.size) { want = false; state(); throw e; }
+          const fine = ids.slice(da).every(x => via.has(x));
+          send({ ev: 'saltati', ids: [...via], fine });
+          if (fine) { want = false; return state(); }
+          if (via.has(ids[da])) at = 0; // si passa al primo che c'è, dall'inizio
+          da = ids.slice(0, da).filter(x => !via.has(x)).length;
+          ids = ids.filter(x => !via.has(x));
+          if (want) { hold = Date.now() + 2500; setTimeout(settle, 2600); }
+        }
+      }
+      if (io !== turno) return;
+      if (at) await mk.seekToTime(at).catch(() => {});
       await mk.play();
     },
     toggle() {

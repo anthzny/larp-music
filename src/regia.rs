@@ -3,11 +3,11 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 pub const MODI: [&str; 7] = ["ascii", "tunnel", "vinyl", "hologram", "globe", "helix", "city"];
-pub const COMANDI: [&str; 39] = ["share", "galaxy", "settings", "black box", "showcase", "postcard", "tape ", "loop ", "loop off", "self-destruct ", "self-destruct song", "self-destruct cancel", "theme ember", "theme violet", "theme matrix", "theme ice", "theme blood", "theme cover", "theme glass", "mute", "lyrics", "intercept", "search ", "keys", "mode ascii", "mode tunnel", "mode vinyl", "mode hologram", "mode globe", "mode helix", "mode city", "volume ", "jump ", "calm", "overdrive", "idle", "dossier", "star", "help"];
+pub const COMANDI: [&str; 40] = ["share", "galaxy", "settings", "black box", "showcase", "postcard", "tape ", "loop ", "loop off", "self-destruct ", "self-destruct song", "self-destruct cancel", "theme ember", "theme violet", "theme matrix", "theme ice", "theme blood", "theme cover", "theme glass", "mute", "lyrics", "intercept", "search ", "artist ", "keys", "mode ascii", "mode tunnel", "mode vinyl", "mode hologram", "mode globe", "mode helix", "mode city", "volume ", "jump ", "calm", "overdrive", "idle", "dossier", "star", "help"];
 const KONAMI: [&str; 10] = ["su", "su", "giu", "giu", "sinistra", "destra", "sinistra", "destra", "b", "a"];
 
 #[derive(Debug, PartialEq)]
-pub enum Comando { Modo(usize), Volume(f32), Salto(f64), Quiete, Overdrive, Riposo, Dossier, Stella, Aiuto, Tasti, Muto, Testi, Intercetta, Cerca(String), Galassia, Impostazioni, Scatola, Vetrina, Cartolina, Condividi, Nastro(f32), Loop(Option<(f64, f64)>), Bomba(Innesco), Tema(usize) }
+pub enum Comando { Modo(usize), Volume(f32), Salto(f64), Quiete, Overdrive, Riposo, Dossier, Stella, Aiuto, Tasti, Muto, Testi, Intercetta, Cerca(String), Artista(String), Galassia, Impostazioni, Scatola, Vetrina, Cartolina, Condividi, Nastro(f32), Loop(Option<(f64, f64)>), Bomba(Innesco), Tema(usize) }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Innesco { Tra(f64), Brano, Mai } // minuti
@@ -39,6 +39,7 @@ pub fn parse(s: &str) -> Option<Comando> {
         ["black", "box"] => Some(Comando::Scatola),
         ["showcase"] => Some(Comando::Vetrina), ["postcard"] => Some(Comando::Cartolina), ["share"] => Some(Comando::Condividi),
         ["search", rest @ ..] if !rest.is_empty() => Some(Comando::Cerca(rest.join(" "))),
+        ["artist", rest @ ..] if !rest.is_empty() => Some(Comando::Artista(rest.join(" "))),
         ["mute"] => Some(Comando::Muto), ["lyrics"] => Some(Comando::Testi), ["intercept"] => Some(Comando::Intercetta),
         ["keys"] => Some(Comando::Tasti),
         ["calm"] => Some(Comando::Quiete), ["overdrive"] => Some(Comando::Overdrive),

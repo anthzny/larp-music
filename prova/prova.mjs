@@ -30,7 +30,7 @@ await run(async since => {
   check('accensione catodica comandabile', (await st('accensione')).accensione);
   s = await until(s => s.pronto); check('lettore pronto', s, since() + ' ms');
   s = await until(s => s.righe > 20); check('classifica', s, since() + ' ms');
-  await cmd('cerca:daft punk');
+  await cmd('cerca:one more time');
   s = await until(s => s.percorso === '~/search'); check('ricerca', s?.righe > 5, s?.registro.at(-1));
   await cmd('tasto:invio');
   s = await until(s => s.suona && s.pos >= 2 && s.copertina); check('suona, con copertina', s, s?.brano);

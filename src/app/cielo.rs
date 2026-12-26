@@ -78,8 +78,7 @@ impl App {
         self.prepara_cielo();
     }
 
-    /// Con l'account la libreria intera, altrimenti le canzoni già passate di qui.
-    pub(super) fn prepara_cielo(&mut self) {
+    pub(super) fn semina_da_disco(&mut self) {
         let mut righe = self.cielo_store.rows("brani");
         if self.auth {
             for k in ["c:brani", "c:recenti"] { righe.extend(self.store.rows(k)); }
@@ -87,6 +86,17 @@ impl App {
             righe.extend(self.store.viste());
         }
         if righe.len() != self.cielo.fonte { self.semina(righe); }
+    }
+
+    /// La vista va dove stanno le canzoni di un artista (nome in minuscolo).
+    pub(super) fn vola_su(&mut self, nome: &str) {
+        let z = &mut self.cielo;
+        if let Some(a) = z.g.artisti.iter().find(|a| a.nome.to_lowercase() == nome) { (z.meta, z.lontano) = (a.centro, 0.7); }
+    }
+
+    /// Con l'account la libreria intera, altrimenti le canzoni già passate di qui.
+    pub(super) fn prepara_cielo(&mut self) {
+        self.semina_da_disco();
         if self.auth && self.ready && !self.cielo.chiesta {
             self.cielo.chiesta = true;
             self.pagina_cielo(0, vec![]);
@@ -135,7 +145,7 @@ impl App {
         let q: Vec<Row> = rotta.iter().map(|i| self.cielo.g.stelle[*i].riga.clone()).collect();
         self.play_from(q, 0, 0.);
         self.store.set("coda_rotta", true.into());
-        self.cielo.rotta = rotta;
+        self.cielo.rotta = rotta.into_iter().filter(|i| !self.spariti.contains(&self.cielo.g.stelle[*i].riga.play)).collect();
         self.cielo.rotta_at = Instant::now();
         self.cielo.meta = self.cielo.g.stelle[i].p;
     }

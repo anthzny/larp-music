@@ -57,7 +57,12 @@ function ambiente(ritardi = {}) {
       if (!caricando && [2, 6, 7, 8].includes(st)) stato(3);
     },
     async stop() { await sleep(d.stop); stato(4); },
-    async setQueue({ songs, startWith = 0 }) { await sleep(d.setQueue); coda = songs; brano(startWith); },
+    async setQueue({ songs, startWith = 0 }) {
+      await sleep(d.setQueue);
+      const via = songs.filter(x => x.startsWith('!')); // come Apple: ne manca uno e rifiuta tutta la coda
+      if (via.length) throw Object.assign(Error('[mk-007] NOT_FOUND; One or more items could not be resolved: ' + via.join(', ')), mk.senzaDati ? {} : { data: via.map(id => ({ id, kind: 'song' })) });
+      coda = songs; brano(startWith);
+    },
     async seekToTime(t) {
       chiamate.push(['seek', performance.now(), t]);
       const prima = st;
@@ -346,6 +351,45 @@ caso('pausa con un loop', async ok => {
   a.cmd('toggle');
   await sleep(1000);
   ok('al play il loop riprende', giusto(a, true) && a.quante('seek', t0) >= 1 && a.audio.currentTime < 1.65, com(a) + ' t=' + f2(a.audio.currentTime));
+});
+
+// Brani tolti da Apple Music (id con «!»): si saltano, il resto della coda suona.
+for (const [nome, ids, start, at, id, t] of [
+  ['uno sparito più avanti', ['a', 'b', '!x', 'c'], 1, 40, 'b', 40],
+  ['uno sparito prima di quello scelto', ['!x', 'a', 'b', 'c'], 2, 0, 'b', 0],
+  ['sparito quello scelto', ['a', '!x', '!y', 'b'], 1, 40, 'b', 0],
+])
+  for (const senzaDati of [false, true])
+    caso(nome + (senzaDati ? ', id solo nel messaggio' : ''), async ok => {
+      const a = await acceso(300, { setQueue: 60 });
+      a.mk.senzaDati = senzaDati;
+      a.cmd('play', { ids, start, at });
+      await sleep(600);
+      ok('suona il brano giusto', giusto(a, true) && a.mk.nowPlayingItem.id === id, com(a) + ' id=' + a.mk.nowPlayingItem.id);
+      ok('parte dal punto giusto', a.audio.currentTime >= t && a.audio.currentTime < t + 1, 't=' + a.audio.currentTime);
+      const m = a.msg.findLast(m => m.ev === 'saltati');
+      ok('dice quali ha saltato', JSON.stringify(m?.ids) === JSON.stringify(ids.filter(x => x[0] === '!')), JSON.stringify(m));
+      ok('nessun errore nel registro', !a.msg.some(m => m.ev === 'log' && /error/.test(m.text)));
+    });
+caso('spariti tutti da quello scelto in poi', async ok => {
+  const a = await acceso(300);
+  a.cmd('play', { ids: ['a', '!x', '!y'], start: 1 });
+  await sleep(300);
+  ok('resta fermo e lo dice subito', giusto(a, false) && a.msg.findLast(m => m.ev === 'saltati')?.fine === true, com(a));
+});
+caso('coda lenta con uno sparito', async ok => {
+  const a = await acceso(300, { setQueue: 1500 });
+  a.cmd('play', { ids: ['!x', 'z'], start: 1 });
+  await sleep(4200);
+  ok('la seconda prova non viene messa in pausa', giusto(a, true) && a.mk.nowPlayingItem.id === 'z', com(a));
+});
+caso('play di un altro brano mentre salta', async ok => {
+  const a = await acceso(300, { setQueue: 80 });
+  a.cmd('play', { ids: ['!x', 'b'], start: 1 });
+  await sleep(40);
+  a.cmd('play', { ids: ['z'] });
+  await sleep(700);
+  ok('vince l\'ultimo chiesto', giusto(a, true) && a.mk.nowPlayingItem.id === 'z', com(a) + ' id=' + a.mk.nowPlayingItem.id);
 });
 
 caso('fine coda', async ok => {

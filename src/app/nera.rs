@@ -5,7 +5,7 @@ pub fn unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn durata(s: f64) -> String {
+pub(super) fn durata(s: f64) -> String {
     let m = (s / 60.) as u64;
     match (m / 60, m % 60) {
         (0, 0) if s < 1.5 => "1 second".into(),

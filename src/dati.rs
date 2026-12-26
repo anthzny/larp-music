@@ -27,6 +27,7 @@ impl Row {
         if sub.is_empty() {
             sub = s(&a["curatorName"]);
         }
+        if ty == "artists" { sub = s(&a["genreNames"][0]); }
         let play = [&pp["catalogId"], &pp["id"]].into_iter().find_map(Value::as_str).unwrap_or("");
         Self {
             id: s(&x["id"]),
@@ -50,7 +51,7 @@ impl Row {
     pub fn link(&self, sf: &str) -> Option<String> {
         let numero = |s: &&String| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
         let (tipo, id) = if let Some(id) = [&self.play, &self.id].into_iter().find(numero) {
-            (if self.ty.contains("music-video") { "music-video" } else if self.song { "song" } else { "album" }, id)
+            (if self.ty.contains("music-video") { "music-video" } else if self.song { "song" } else if self.artista() { "artist" } else { "album" }, id)
         } else {
             ("playlist", [&self.play, &self.id].into_iter().find(|s| s.starts_with("pl."))?)
         };
@@ -66,8 +67,9 @@ impl Row {
         }
     }
     pub fn kind(&self) -> &'static str {
-        if self.song { "" } else if self.ty.contains("playlist") { "playlist" } else { "album" }
+        if self.song { "" } else if self.ty.contains("playlist") { "playlist" } else if self.artista() { "artist" } else { "album" }
     }
+    pub fn artista(&self) -> bool { self.ty == "artists" }
 }
 
 pub fn rows(v: &Value) -> Vec<Row> {

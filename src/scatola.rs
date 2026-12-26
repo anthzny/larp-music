@@ -129,7 +129,7 @@ fn chiave(nome: &str, artista: &str) -> Chiave {
 }
 
 /// Giorno (aaaammgg) e ora nel fuso del PC.
-fn locale(t: i64) -> (u32, usize) {
+pub fn locale(t: i64) -> (u32, usize) {
     let t = t as libc::time_t;
     // SAFETY: localtime_r scrive solo in `tm`, che è nostra; una `tm` tutta a zero è un valore valido.
     let tm = unsafe {
@@ -258,6 +258,14 @@ impl Scatola {
             c.nuovo = true;
         }
         Ok(())
+    }
+
+    /// Secondi ascoltati di un artista. Solo se almeno uno di questi brani è passato di qui: il nome da solo non distingue gli omonimi.
+    pub fn di(&self, nome: &str, brani: &[Row]) -> Option<f64> {
+        if !brani.iter().any(|r| self.somma.indice.contains_key(&chiave(&r.name, &r.sub))) { return None; }
+        let nome = nome.to_lowercase();
+        let d: u64 = self.somma.artisti.values().filter(|(n, _)| crate::galassia::principale(n).to_lowercase() == nome).map(|(_, d)| d).sum();
+        (d > 0).then_some(d as f64 / 10.)
     }
 
     /// Comprende anche l'ascolto in corso non ancora scritto.
